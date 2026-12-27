@@ -153,15 +153,35 @@ erDiagram
 | 200 | Read succeeded, or unchanged content |
 | 201 | User or version created |
 | 400 | Invalid name, path, JSON or empty file |
-| 401 | Wrong admin key or token |
-| 404 | Unknown route or version |
-| 405 | Method not allowed |
+| 401 | Admin key or token missing or wrong (`WWW-Authenticate: Bearer`) |
+| 404 | Unknown route, file or version |
+| 405 | Method not allowed (`Allow` lists the accepted ones) |
 | 409 | User already exists |
 | 413 | Upload larger than the limit |
 | 500 | Storage failure |
-| 503 | `CHAVE_ADMIN` still has its default value, or the drive is unavailable (see `erro`) |
+| 503 | Server turned off or busy (`Retry-After`), `CHAVE_ADMIN` still has its default value, or the drive is unavailable |
+
+Every error has the body `{"erro": "message"}`; the messages are in Portuguese.
+
+### Capacity
+
+Measured on a QN43QEF1AGXZD (Tizen 10) over the home network, with `node scripts/load-test.js TV_IP`:
+
+| Test | Result |
+|---|---|
+| Status requests sent at once: 100, 500, 1,000, 2,000 | all answered, 2,000 in 1.7 s |
+| Status requests sent at once: 5,000 | the service crashed and needed a TV restart |
+| Sustained status requests, 100 in parallel | about 3,500 per second, no failures |
+| Upload, 1 to 128 MB | 1.1 to 2.2 MB/s, content intact |
+| Download, 1 to 128 MB | 2.1 to 4.3 MB/s |
+| 1 MB downloads, 1 to 10 in parallel | about 4 per second in total, no failures |
+
+Status requests do not touch the USB drive, so they show the best case. Since that crash the service accepts at most **2,000 simultaneous connections**: above that it answers `503`, and beyond 2,200 the connection is dropped. That limit was set from status requests: thousands of simultaneous transfers were not measured.
+
+Run the script with `--arquivos <installed service.js>` to also test transfers. It creates a user and about 189 MB of files on the drive, which the API cannot delete.
 
 ### Limits and known risks
+
 
 - Plain HTTP: use it only on your home network.
 - Without a USB drive the API answers `503` and looks for one again on each request.
@@ -380,7 +400,7 @@ paths:
         - $ref: '#/components/parameters/Path'
       responses:
         '200':
-          description: Empty list when the file does not exist.
+          description: Versions of the file.
           content:
             application/json:
               schema:
@@ -388,6 +408,7 @@ paths:
                 items: { $ref: '#/components/schemas/FileVersion' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/NotConfigured' }
 
 components:
@@ -470,12 +491,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: Wrong admin key or token.
+      description: Admin key or token missing or wrong.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
-      description: Version or file not found.
+      description: File or version not found.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -495,7 +516,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotConfigured:
-      description: CHAVE_ADMIN still has its default value, or the USB drive is unavailable.
+      description: Server turned off or busy, CHAVE_ADMIN still has its default value, or the USB drive is unavailable.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

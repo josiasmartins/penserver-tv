@@ -13,7 +13,10 @@ module.exports = {
   TAMANHO_MAXIMO: 128 * 1024 * 1024,
   VERSOES: 10,
   TAMANHO_MAXIMO_JSON: 4 * 1024,
-  BLOCO: 256 * 1024
+  BLOCO: 256 * 1024,
+  /* Na TV testada, 2.000 pedidos de uma vez passaram e 5.000 derrubaram o serviço. O excesso recebe 503. */
+  MAXIMO_CONEXOES: 2000,
+  RESERVA_CONEXOES: 200
 };
 };
 
@@ -65,7 +68,16 @@ function criarArquivos(indice, versoes) {
   /* "usuario/caminho" -> versões. Índices criados pela 1.0.0 ainda não têm esta seção. */
   var todos = indice.dados.arquivos = indice.dados.arquivos || {};
 
-  function chave(usuario, caminho) { return usuario + '/' + validar.caminho(caminho); }
+  function chave(usuario, caminho) {
+    if (caminho === undefined) throw erro(400, 'informe o caminho');
+    return usuario + '/' + validar.caminho(caminho);
+  }
+
+  function existente(usuario, caminho) {
+    var id = chave(usuario, caminho);
+    if (!versoes.atual(todos, id)) throw erro(404, 'arquivo não encontrado');
+    return id;
+  }
 
   /* Data de modificação no cliente, em milissegundos. */
   function data(modificado) {
@@ -86,13 +98,13 @@ function criarArquivos(indice, versoes) {
         });
     },
     historico: function (usuario, caminho) {
-      return versoes.listar(todos, chave(usuario, caminho));
+      return versoes.listar(todos, existente(usuario, caminho));
     },
     iniciarEnvio: function (usuario, caminho, modificado) {
       return versoes.iniciarEnvio(todos, chave(usuario, caminho), { modificado: data(modificado) });
     },
     abrir: function (usuario, caminho, versao) {
-      return versoes.abrir(todos, chave(usuario, caminho), versao);
+      return versoes.abrir(todos, existente(usuario, caminho), versao);
     }
   };
 }
@@ -154,7 +166,7 @@ function criarUsuarios(indice) {
     },
     autenticar: function (token) {
       var nome = porHash[cripto.sha256(token)];
-      if (!nome) throw erro(401, 'token inválido');
+      if (!nome) throw erro(401, 'token inválido', { 'WWW-Authenticate': 'Bearer' });
       return nome;
     }
   };
@@ -312,9 +324,10 @@ modulos['errors.js'] = function (module, require) {
 'use strict';
 
 /* Erro esperado, com o status HTTP que o cliente deve receber. */
-function erro(status, mensagem) {
+function erro(status, mensagem, cabecalhos) {
   var e = new Error(mensagem);
   e.status = status;
+  e.cabecalhos = cabecalhos;
   return e;
 }
 
@@ -326,12 +339,12 @@ modulos['http/io.js'] = function (module, require) {
 
 var erro = require('../errors');
 
-function json(res, status, corpo) {
+function json(res, status, corpo, cabecalhos) {
   var texto = JSON.stringify(corpo);
-  res.writeHead(status, {
+  res.writeHead(status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(texto)
-  });
+  }, cabecalhos));
   res.end(texto);
 }
 
@@ -418,6 +431,16 @@ var cripto = require('../domain/crypto');
 
 var ROTA_SAVES = /^\/saves\/([^\/]+)\/([^\/]+)(?:\/([^\/]+))?$/;
 
+/* Métodos aceitos por rota; devolve null quando a rota não existe. */
+function metodosDe(url) {
+  if (url === '/usuarios') return ['POST'];
+  if (url === '/arquivos') return ['GET', 'PUT'];
+  if (url === '/arquivos/versoes') return ['GET'];
+  var rota = ROTA_SAVES.exec(url);
+  if (!rota) return null;
+  return rota[3] ? ['GET'] : ['GET', 'PUT'];
+}
+
 function criarServidor(deps) {
   var config = deps.config;
   var usuarios = deps.usuarios;
@@ -427,7 +450,7 @@ function criarServidor(deps) {
 
   function falhar(res, e) {
     if (!e.status) console.log(e.message);
-    io.json(res, e.status || 500, { erro: e.status ? e.message : 'falha no armazenamento' });
+    io.json(res, e.status || 500, { erro: e.status ? e.message : 'falha no armazenamento' }, e.cabecalhos);
   }
 
   /* Executa uma etapa e transforma exceções em resposta HTTP. */
@@ -435,8 +458,11 @@ function criarServidor(deps) {
     try { acao(); } catch (e) { falhar(res, e); }
   }
 
+  function naoAutorizado(mensagem) { return erro(401, mensagem, { 'WWW-Authenticate': 'Bearer' }); }
+
   function criarUsuario(req, res, token) {
-    if (cripto.sha256(token) !== hashAdmin) throw erro(401, 'chave de administrador inválida');
+    if (!token) throw naoAutorizado('informe a chave de administrador');
+    if (cripto.sha256(token) !== hashAdmin) throw naoAutorizado('chave de administrador inválida');
     var blocos = [];
     io.receber(req, config.TAMANHO_MAXIMO_JSON, function (b) { blocos.push(b); }, function (falha) {
       proteger(res, function () {
@@ -463,12 +489,8 @@ function criarServidor(deps) {
 
   function rotearArquivos(req, res, usuario, rota, query) {
     var caminho = query.caminho;
-    var soHistorico = rota === '/arquivos/versoes';
-    if (req.method === 'PUT' && !soHistorico) {
-      return enviarSave(req, res, arquivos.iniciarEnvio(usuario, caminho, query.modificado));
-    }
-    if (req.method !== 'GET') throw erro(405, 'método não permitido');
-    if (soHistorico) return io.json(res, 200, arquivos.historico(usuario, caminho));
+    if (req.method === 'PUT') return enviarSave(req, res, arquivos.iniciarEnvio(usuario, caminho, query.modificado));
+    if (rota === '/arquivos/versoes') return io.json(res, 200, arquivos.historico(usuario, caminho));
     if (caminho === undefined) return io.json(res, 200, arquivos.listar(usuario));
     return io.enviar(res, arquivos.abrir(usuario, caminho, query.versao), config.BLOCO);
   }
@@ -477,24 +499,25 @@ function criarServidor(deps) {
     if (!config.CHAVE_ADMIN || config.CHAVE_ADMIN === config.CHAVE_PADRAO) {
       throw erro(503, 'defina a chave de administrador');
     }
-    var token = (req.headers.authorization || '').replace(/^Bearer /, '');
     var partes = req.url.split('?');
     var url = partes[0];
+    var metodos = metodosDe(url);
+    if (!metodos) throw erro(404, 'rota não encontrada');
+    if (metodos.indexOf(req.method) < 0) throw erro(405, 'método não permitido', { Allow: metodos.join(', ') });
 
-    if (url === '/usuarios' && req.method === 'POST') return criarUsuario(req, res, token);
-
+    var token = (req.headers.authorization || '').replace(/^Bearer /, '');
+    if (url === '/usuarios') return criarUsuario(req, res, token);
+    if (!token) throw naoAutorizado('informe o token');
     var usuario = usuarios.autenticar(token);
     if (url === '/arquivos' || url === '/arquivos/versoes') {
       return rotearArquivos(req, res, usuario, url, querystring.parse(partes.slice(1).join('?')));
     }
     var rota = ROTA_SAVES.exec(url);
-    if (!rota) throw erro(404, 'rota não encontrada');
     var emulador = rota[1], jogo = rota[2], versao = rota[3];
 
-    if (req.method === 'PUT' && !versao) return enviarSave(req, res, saves.iniciarEnvio(usuario, emulador, jogo));
-    if (req.method === 'GET' && !versao) return io.json(res, 200, saves.listar(usuario, emulador, jogo));
-    if (req.method === 'GET') return io.enviar(res, saves.abrir(usuario, emulador, jogo, versao), config.BLOCO);
-    throw erro(405, 'método não permitido');
+    if (req.method === 'PUT') return enviarSave(req, res, saves.iniciarEnvio(usuario, emulador, jogo));
+    if (!versao) return io.json(res, 200, saves.listar(usuario, emulador, jogo));
+    return io.enviar(res, saves.abrir(usuario, emulador, jogo, versao), config.BLOCO);
   }
 
   return http.createServer(function (req, res) {
@@ -520,6 +543,7 @@ var app = null;
 var motivo = null;
 var esperando = [];
 var ligado = true;
+var abertas = 0;
 
 /* Procura o pendrive e monta a aplicação; quem chega durante a busca aguarda a mesma resposta. */
 function procurar(depois) {
@@ -561,8 +585,12 @@ function responder(res, status, corpo, cabecalhos) {
 function controlar(req, res) {
   var rota = /^\/servidor(?:\/(ligar|desligar))?$/.exec(req.url);
   if (!rota) return false;
+  var metodo = rota[1] ? 'POST' : 'GET';
+  if (req.method !== metodo) {
+    responder(res, 405, { erro: 'método não permitido' }, { Allow: metodo });
+    return true;
+  }
   if (rota[1]) {
-    if (req.method !== 'POST') return false;
     var origem = req.socket.remoteAddress;
     if (!ehLocal(origem, req.socket.localAddress)) {
       responder(res, 403, { erro: 'só o app na TV liga e desliga (pedido de ' + origem + ')' },
@@ -578,6 +606,9 @@ function controlar(req, res) {
 /* Sem pendrive ou sem acesso a ele, procura de novo a cada pedido e responde o motivo. */
 function atender(req, res) {
   if (controlar(req, res)) return;
+  if (abertas > config.MAXIMO_CONEXOES) {
+    return responder(res, 503, { erro: 'servidor ocupado, tente de novo' }, { 'Retry-After': '5', Connection: 'close' });
+  }
   if (!ligado) return responder(res, 503, { erro: 'servidor desligado' });
   if (app) return app.emit('request', req, res);
   procurar(function () {
@@ -588,6 +619,12 @@ function atender(req, res) {
 
 function escutar() {
   servidor = http.createServer(atender);
+  /* Acima do limite responde 503; a reserva é o teto, além do qual a conexão é derrubada. */
+  servidor.maxConnections = config.MAXIMO_CONEXOES + config.RESERVA_CONEXOES;
+  servidor.on('connection', function (conexao) {
+    abertas += 1;
+    conexao.on('close', function () { abertas -= 1; });
+  });
   servidor.on('error', function (e) {
     console.log(e.message);
     servidor = null;

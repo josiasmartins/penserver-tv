@@ -22,7 +22,7 @@ function criarUsuarios(indice) {
     },
     autenticar: function (token) {
       var nome = porHash[cripto.sha256(token)];
-      if (!nome) throw erro(401, 'token inválido');
+      if (!nome) throw erro(401, 'token inválido', { 'WWW-Authenticate': 'Bearer' });
       return nome;
     }
   };

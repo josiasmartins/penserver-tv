@@ -70,7 +70,8 @@ test('serviço: o app na TV liga e desliga a API', async (t) => {
   assert.deepStrictEqual(await controle('/servidor'), { ligado: true });
   assert.deepStrictEqual(await controle('/servidor/desligar', 'POST'), { ligado: false });
   assert.deepStrictEqual(await pedir(), { status: 503, erro: 'servidor desligado' });
-  assert.strictEqual((await controle('/servidor/ligar')).erro, 'servidor desligado');
+  assert.strictEqual((await controle('/servidor/ligar')).erro, 'método não permitido');
+  assert.strictEqual((await controle('/servidor', 'POST')).erro, 'método não permitido');
   assert.deepStrictEqual(await controle('/servidor/ligar', 'POST'), { ligado: true });
 });
 
@@ -80,6 +81,34 @@ test('serviço: só endereços da própria TV controlam o servidor', () => {
   assert.ok(ehLocal('192.168.1.6', '192.168.1.6'));
   assert.ok(!ehLocal('192.168.1.9', '192.168.1.6'));
   for (const endereco of ['192.168.1.9', '::ffff:10.0.0.1', '127.0.0.10', undefined]) assert.ok(!ehLocal(endereco), endereco);
+});
+
+test('serviço: acima do limite responde 503 e, além da reserva, derruba', async (t) => {
+  const originais = [config.MAXIMO_CONEXOES, config.RESERVA_CONEXOES];
+  t.after(() => { [config.MAXIMO_CONEXOES, config.RESERVA_CONEXOES] = originais; });
+  config.MAXIMO_CONEXOES = 1;
+  config.RESERVA_CONEXOES = 1;
+  const { servico, pedir, porta } = await preparar(t);
+  const pausa = () => new Promise((ok) => setTimeout(ok, 50));
+  const ocupar = async () => {
+    const conexao = require('node:net').connect(porta, '127.0.0.1');
+    await once(conexao, 'connect');
+    await pausa();
+    return conexao;
+  };
+  servico.onStart();
+  await pedir();
+  await pausa();
+
+  const primeira = await ocupar();
+  assert.deepStrictEqual(await pedir(), { status: 503, erro: 'servidor ocupado, tente de novo' });
+  await pausa();
+  const segunda = await ocupar();
+  await assert.rejects(pedir());
+  primeira.destroy();
+  segunda.destroy();
+  await pausa();
+  assert.strictEqual((await pedir()).erro, 'defina a chave de administrador');
 });
 
 test('serviço: erro da TV, índice ilegível e Tizen sem acesso a arquivos', async (t) => {

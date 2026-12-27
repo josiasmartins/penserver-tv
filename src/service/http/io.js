@@ -2,12 +2,12 @@
 
 var erro = require('../errors');
 
-function json(res, status, corpo) {
+function json(res, status, corpo, cabecalhos) {
   var texto = JSON.stringify(corpo);
-  res.writeHead(status, {
+  res.writeHead(status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(texto)
-  });
+  }, cabecalhos));
   res.end(texto);
 }
 
