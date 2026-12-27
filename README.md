@@ -9,6 +9,177 @@ A save-game server that runs on a Samsung Tizen TV and keeps everything on a USB
 - On-TV screen listing users and their records
 - The same API can run on a PC
 
+## Architecture
+
+PenServer TV 1.1.0 turns a Samsung Tizen TV into a small save server on your home network.
+
+### Overview
+
+```mermaid
+flowchart LR
+    subgraph clients["Home network clients"]
+        pc["PC with curl or PowerShell"]
+        aurora["Aurora launcher (planned)"]
+    end
+    subgraph tv["Samsung TV"]
+        screen["Screen app<br/>tv/index.html + tv/js"]
+        service["Background service<br/>tv/service<br/>HTTP port 8099"]
+        usb[("USB drive<br/>index.json, index.bak<br/>save-*.bin")]
+    end
+    remote["TV remote"] --> screen
+    screen -->|starts| service
+    screen -->|reads the index only| usb
+    service -->|reads and writes| usb
+    pc -->|HTTP| service
+    aurora -.->|HTTP| service
+```
+
+The screen app never calls the API: it reads the index straight from the USB drive.
+
+### Server layers
+
+```mermaid
+flowchart TD
+    service["service.js<br/>TV entry point"] --> app["app.js<br/>wires everything"]
+    pcserver["servidor-pc.js<br/>PC entry point"] --> app
+    app --> server["http/server.js<br/>routes and authentication"]
+    server --> io["http/io.js<br/>streaming and size limit"]
+    server --> users["domain/users.js"]
+    server --> saves["domain/saves.js<br/>/saves"]
+    server --> files["domain/files.js<br/>/arquivos"]
+    saves --> versions["domain/versions.js<br/>versions, deduplication, retention"]
+    files --> versions
+    users --> index["storage/index-store.js"]
+    versions --> index
+    index --> disk{{"disk adapter"}}
+    versions --> disk
+    disk --> tvdisk["storage/tv-disk.js<br/>Tizen filesystem"]
+    disk --> pcdisk["pc-disk.js<br/>Node fs"]
+```
+
+The domain code only sees the disk adapter, so the same server runs on the TV and on a PC.
+
+| Module | Responsibility |
+|---|---|
+| `http/server.js` | Routes, admin key and user token checks, error to status mapping |
+| `http/io.js` | Receives and sends in 64 KB blocks, enforces the 128 MB limit |
+| `domain/users.js` | Creates users; keeps only the SHA-256 of each token |
+| `domain/saves.js` | One save per emulator and game |
+| `domain/files.js` | Files addressed by relative path, with modification time |
+| `domain/validation.js` | Name and path rules |
+| `domain/versions.js` | Writes versions, skips repeated content, keeps the last 10 |
+| `storage/index-store.js` | In-memory index, written to two copies |
+
+### Creating a user
+
+```mermaid
+sequenceDiagram
+    actor Admin
+    participant API as http/server.js
+    participant Users as domain/users.js
+    participant USB as USB drive
+    Admin->>API: POST /usuarios with the admin key
+    API->>Users: criar(nome)
+    Users->>Users: generate token, hash it
+    Users->>USB: save index.json and index.bak
+    API-->>Admin: 201 with user name and token
+```
+
+The token is shown only once. Store it in the client.
+
+### Uploading a file
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant API as http/server.js
+    participant V as domain/versions.js
+    participant USB as USB drive
+    C->>API: PUT /arquivos?caminho=...&modificado=...
+    API->>API: authenticate token, validate path
+    loop each block
+        API->>V: escrever(block)
+        V->>USB: append to save-version.bin
+        V->>V: update SHA-256
+    end
+    API->>V: concluir()
+    alt same content as the current version
+        V->>USB: delete the new file
+        V->>USB: save index only if modificado changed
+        API-->>C: 200 with the existing version
+    else new content
+        V->>USB: save index.json and index.bak
+        V->>USB: delete versions beyond the last 10
+        API-->>C: 201 with the new version
+    end
+```
+
+An interrupted or oversized upload deletes its partial file.
+
+### Data on the USB drive
+
+```mermaid
+erDiagram
+    USER ||--o{ SAVE : owns
+    USER ||--o{ FILE : owns
+    SAVE ||--|{ VERSION : "keeps up to 10"
+    FILE ||--|{ VERSION : "keeps up to 10"
+    USER {
+        string name
+        string tokenHash
+    }
+    SAVE {
+        string emulator
+        string game
+    }
+    FILE {
+        string path
+    }
+    VERSION {
+        string versao
+        int tamanho
+        string sha256
+        int modificado "files only"
+    }
+```
+
+`index.json` holds `usuarios`, `saves` and `arquivos`. Each version's content is a flat `save-<versao>.bin` file, so client paths are never used as file names on the drive.
+
+`index.json` is written first and `index.bak` second. If one is unreadable the other is used; if both are, the server refuses to start instead of starting empty.
+
+### Status codes
+
+| Code | Meaning |
+|---|---|
+| 200 | Read succeeded, or unchanged content |
+| 201 | User or version created |
+| 400 | Invalid name, path, JSON or empty file |
+| 401 | Wrong admin key or token |
+| 404 | Unknown route or version |
+| 405 | Method not allowed |
+| 409 | User already exists |
+| 413 | Upload larger than the limit |
+| 500 | Storage failure |
+| 503 | `CHAVE_ADMIN` still has its default value |
+
+### Limits and known risks
+
+- Plain HTTP: use it only on your home network.
+- Not yet validated on a real TV. Background services may fail to start on newer Tizen versions.
+- The whole index is rewritten on each new version, so uploads get slower as the number of files grows.
+- The TV screen has no password.
+
+### Planned: Aurora integration
+
+Not implemented yet. Aurora would gain a PenServer destination next to its cloud folder.
+
+```mermaid
+flowchart LR
+    emu[("Emulator save folders")] <--> aurora["Aurora"]
+    aurora <--> cloud["OneDrive or Dropbox folder<br/>(today)"]
+    aurora <-.->|"/arquivos"| pen["PenServer TV<br/>(planned)"]
+```
+
 ## API
 | Method | Route | Auth |
 |---|---|---|
@@ -25,12 +196,455 @@ Names must match `^[a-z0-9-]{1,80}$`. Maximum upload size: 128 MB.
 
 `path` is percent-encoded and relative, such as `Game Boy/Zelda/mgba/Zelda.sav`: up to 512 characters, `/` as separator, no `.` or `..` segments and none of `\ : * ? " < > |`. `modificado` is the file's modification time in milliseconds (default: now). A new version returns 201; unchanged content returns 200.
 
-## Setup
-1. Change `CHAVE_ADMIN` in `tv/service/config.js`. The API answers 503 while it has the default value.
-2. Import the `tv/` folder into Tizen Studio, sign it with your Samsung certificate and install it on a TV in Developer Mode.
-3. Plug in the USB drive and open the app. The screen shows the server address.
+### OpenAPI contract
 
-Run on a PC instead: `PENDRIVE=/path CHAVE_ADMIN=your-key npm start`
+The full contract in OpenAPI 3 (Swagger). GitHub does not render Swagger UI, so to try it paste the block into [Swagger Editor](https://editor.swagger.io).
+
+<details>
+<summary>Show openapi.yaml</summary>
+
+```yaml
+openapi: 3.0.3
+info:
+  title: PenServer TV
+  version: 1.1.0
+  description: Save server running on a Samsung TV. Plain HTTP, for home networks only.
+servers:
+  - url: http://{host}:8099
+    variables:
+      host:
+        default: localhost
+        description: IP address shown on the TV screen
+security:
+  - userToken: []
+tags:
+  - name: users
+  - name: saves
+  - name: files
+
+paths:
+  /usuarios:
+    post:
+      tags: [users]
+      summary: Create a user
+      security:
+        - adminKey: []
+      requestBody:
+        required: true
+        description: JSON, up to 4 KB.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nome]
+              properties:
+                nome: { $ref: '#/components/schemas/Name' }
+            example: { nome: ana }
+      responses:
+        '201':
+          description: User created. The token is shown only once.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usuario: { type: string, example: ana }
+                  token: { type: string, pattern: '^[0-9a-f]{48}$' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '500': { $ref: '#/components/responses/StorageFailure' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+
+  /saves/{emulator}/{game}:
+    parameters:
+      - $ref: '#/components/parameters/Emulator'
+      - $ref: '#/components/parameters/Game'
+    get:
+      tags: [saves]
+      summary: List the versions of a save, newest first
+      responses:
+        '200':
+          description: Empty list when there is no save yet.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Version' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+    put:
+      tags: [saves]
+      summary: Upload a new version of a save
+      requestBody: { $ref: '#/components/requestBodies/Binary' }
+      responses:
+        '200':
+          description: Same content as the current version; nothing new was stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+        '201':
+          description: New version stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '500': { $ref: '#/components/responses/StorageFailure' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+
+  /saves/{emulator}/{game}/{version}:
+    parameters:
+      - $ref: '#/components/parameters/Emulator'
+      - $ref: '#/components/parameters/Game'
+      - name: version
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [saves]
+      summary: Download one version of a save
+      responses:
+        '200': { $ref: '#/components/responses/Binary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/StorageFailure' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+
+  /arquivos:
+    get:
+      tags: [files]
+      summary: List all files, or download one
+      description: Without `caminho` returns the current version of every file. With it, returns the content.
+      parameters:
+        - name: caminho
+          in: query
+          required: false
+          schema: { $ref: '#/components/schemas/Path' }
+        - name: versao
+          in: query
+          required: false
+          description: Older version to download. Only used with `caminho`.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The file list (JSON) or the file content (binary).
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FileEntry' }
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/StorageFailure' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+    put:
+      tags: [files]
+      summary: Upload a new version of a file
+      parameters:
+        - $ref: '#/components/parameters/Path'
+        - name: modificado
+          in: query
+          required: false
+          description: Modification time on the client, in milliseconds. Defaults to the server time.
+          schema: { type: integer, format: int64, minimum: 0 }
+      requestBody: { $ref: '#/components/requestBodies/Binary' }
+      responses:
+        '200':
+          description: Same content as the current version; only `modificado` is updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileVersion' }
+        '201':
+          description: New version stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FileVersion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '500': { $ref: '#/components/responses/StorageFailure' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+
+  /arquivos/versoes:
+    get:
+      tags: [files]
+      summary: List the versions of a file, newest first
+      parameters:
+        - $ref: '#/components/parameters/Path'
+      responses:
+        '200':
+          description: Empty list when the file does not exist.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FileVersion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/NotConfigured' }
+
+components:
+  securitySchemes:
+    adminKey:
+      type: http
+      scheme: bearer
+      description: The CHAVE_ADMIN value from config.js
+    userToken:
+      type: http
+      scheme: bearer
+      description: Token returned when the user was created
+
+  parameters:
+    Emulator:
+      name: emulator
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Name' }
+    Game:
+      name: game
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Name' }
+    Path:
+      name: caminho
+      in: query
+      required: true
+      schema: { $ref: '#/components/schemas/Path' }
+
+  requestBodies:
+    Binary:
+      required: true
+      description: Raw file content, 1 byte to 128 MB.
+      content:
+        application/octet-stream:
+          schema: { type: string, format: binary }
+
+  schemas:
+    Name:
+      type: string
+      pattern: '^[a-z0-9-]{1,80}$'
+    Path:
+      type: string
+      maxLength: 512
+      description: 'Relative path with "/" separators, without "." or ".." segments and none of \ : * ? " < > |'
+      example: Game Boy/Zelda/mgba/Zelda.sav
+    Version:
+      type: object
+      properties:
+        versao: { type: string, example: 1798340000000-1a2b3c4d }
+        tamanho: { type: integer, description: Size in bytes }
+        sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    FileVersion:
+      allOf:
+        - $ref: '#/components/schemas/Version'
+        - type: object
+          properties:
+            modificado: { type: integer, format: int64 }
+    FileEntry:
+      allOf:
+        - $ref: '#/components/schemas/FileVersion'
+        - type: object
+          properties:
+            caminho: { $ref: '#/components/schemas/Path' }
+    Error:
+      type: object
+      properties:
+        erro: { type: string, description: Message in Portuguese }
+
+  responses:
+    Binary:
+      description: File content.
+      content:
+        application/octet-stream:
+          schema: { type: string, format: binary }
+    BadRequest:
+      description: Invalid name, path, JSON or timestamp, or empty file.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Wrong admin key or token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Version or file not found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: User already exists.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooLarge:
+      description: Body larger than the limit.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    StorageFailure:
+      description: The USB drive could not be read or written.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotConfigured:
+      description: CHAVE_ADMIN still has its default value.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+```
+
+</details>
+
+## Installing on the TV
+
+> These steps have not been run on a real TV yet. Menu names come from Samsung's documentation and may vary between versions.
+
+```mermaid
+flowchart TD
+    a["1. Install Tizen Studio"] --> b["2. Enable Developer Mode on the TV"]
+    b --> c["3. Connect the PC to the TV"]
+    c --> d["4. Create a Samsung certificate"]
+    d --> e["5. Set your admin key in a copy of tv/"]
+    e --> f["6. Build, sign and install"]
+    f --> g{"7. Does the API answer?"}
+    g -->|401| h["Create a user and test an upload"]
+    g -->|503| e
+    g -->|no answer| i["See Troubleshooting"]
+```
+
+### You need
+
+- A Samsung Tizen TV and a Windows PC on the same network
+- A USB drive plugged into the TV
+- A Samsung account, for the certificate
+
+### 1. Install the tools
+
+Install [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download) and the [TV Extension](https://developer.samsung.com/smarttv/develop/tools/tv-extension/download.html). The commands below assume `C:\tizen-studio`.
+
+### 2. Enable Developer Mode
+
+1. On the TV, open **Apps**.
+2. Type **12345** with the remote.
+3. Switch **Developer mode** to **On**.
+4. Enter the **PC's** IP address. `ipconfig` shows it.
+5. Restart the TV.
+
+Note the TV's IP address in its network settings.
+
+### 3. Connect
+
+In Tizen Studio open **Tools > Device Manager > Remote Device Manager**, click **+**, enter the TV's IP address and switch **Connection** on.
+
+### 4. Certificate
+
+1. Open **Tools > Certificate Manager** and click **+**.
+2. Choose **Samsung**, then **TV**, and name the profile `PenServer`.
+3. Create an author certificate and sign in with your Samsung account.
+4. Create a distributor certificate. It must include the TV's DUID, filled in from the connected TV.
+
+Back up the author certificate: updates must be signed with the same one.
+
+### 5. Set the admin key
+
+Work on a copy, so the real key never reaches Git. From the repository folder:
+
+```powershell
+Copy-Item -Recurse tv ..\penserver-tv-instalar
+```
+
+```powershell
+notepad ..\penserver-tv-instalar\service\config.js
+```
+
+Change `CHAVE_ADMIN` only. Leave `CHAVE_PADRAO` as it is. Use a long random value.
+
+### 6. Build, sign and install
+
+From the repository folder:
+
+```powershell
+C:\tizen-studio\tools\ide\bin\tizen.bat build-web -- ..\penserver-tv-instalar
+```
+
+```powershell
+C:\tizen-studio\tools\ide\bin\tizen.bat package -t wgt -s PenServer -- ..\penserver-tv-instalar\.buildResult
+```
+
+```powershell
+C:\tizen-studio\tools\sdb.exe devices
+```
+
+Replace `TV_NAME` with the name listed by the last command:
+
+```powershell
+C:\tizen-studio\tools\ide\bin\tizen.bat install -n "PenServer TV.wgt" -t TV_NAME -- ..\penserver-tv-instalar\.buildResult
+```
+
+### 7. Test
+
+Open the app on the TV. In the commands below replace `TV_IP`, `ADMIN_KEY` and `TOKEN` with your values.
+
+Is the server up? Expect `401`:
+
+```powershell
+curl.exe -i http://TV_IP:8099/arquivos
+```
+
+Create a user and copy the returned token:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://TV_IP:8099/usuarios -Headers @{ Authorization = "Bearer ADMIN_KEY" } -Body '{"nome":"teste"}'
+```
+
+Upload a file:
+
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://TV_IP:8099/arquivos?caminho=Teste%2Fleiame.md" -Headers @{ Authorization = "Bearer TOKEN" } -InFile README.md
+```
+
+List the files:
+
+```powershell
+Invoke-RestMethod -Uri http://TV_IP:8099/arquivos -Headers @{ Authorization = "Bearer TOKEN" }
+```
+
+Press **OK** on the remote: the user and the file should appear on screen.
+
+### Troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| `The remote name could not be resolved` | A placeholder such as `TV_IP` was not replaced |
+| Connection refused or timeout | TV on, app opened, same network, correct IP. The service may not have started, even if the screen says it did |
+| `503` | `CHAVE_ADMIN` was not changed in the installed copy |
+| `401` with a token | Wrong or incomplete token |
+| `pendrive não encontrado` on screen | USB drive not mounted; plug it in again and reopen the app |
+| `1010 : App install fail` | Usually the certificate: check the profile and the DUID |
+| TV not listed by `sdb devices` | Developer Mode on, PC IP correct, TV restarted |
+
+### Try it without a TV
+
+The same API runs on a PC, using a folder as the drive:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:TEMP\pendrive"
+```
+
+```powershell
+$env:PENDRIVE = "$env:TEMP\pendrive"; $env:CHAVE_ADMIN = "local-test-key"; npm start
+```
+
+Then use `localhost` as `TV_IP` in another terminal.
 
 ## Remote control
 Up/Down: user. Left/Right: page. OK: refresh. Back: exit.
