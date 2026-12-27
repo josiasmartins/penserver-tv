@@ -1,6 +1,7 @@
 # Contexto do projeto (continuação de uma conversa no chat)
 
 Responder em português do Brasil.
+Sempre mostrar a raiz do projeto (árvore de arquivos) para acompanhar os arquivos em tempo real.
 
 ## O que é
 PenServer TV: servidor de saves na TV Samsung QLED 43" (Tizen, 2024), gravando em um pendrive de 32 GB.
@@ -13,6 +14,6 @@ README em inglês. `npm run coverage` exige 100% (Node 22.8+).
 
 ## Situação
 - Testado só com TV simulada; falta validar na TV real (serviço em segundo plano, porta 8099, escrita no pendrive).
-- Falta: criar o repositório `penserver-tv` no GitHub, enviar a branch main e criar a release v1.0.0.
+- Publicado em github.com/josiasmartins/penserver-tv (privado), com a release v1.0.0.
 - Trocar `CHAVE_ADMIN` em tv/service/config.js antes de instalar, sem enviar a chave real ao GitHub.
 - Em aberto: acesso só em casa ou também pela internet; integração com o Aurora.
