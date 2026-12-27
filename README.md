@@ -7,7 +7,7 @@ A save-game server that runs on a Samsung Tizen TV and keeps everything on a USB
 - Versioned binary saves, per emulator and game or per file path
 - The last 10 versions are kept; uploading unchanged content creates no new version
 - On-TV screen listing users and their records
-- The same API can run on a PC
+- Everything runs on the TV: other devices only consume the API
 
 ## Architecture
 
@@ -18,7 +18,7 @@ PenServer TV 1.1.0 turns a Samsung Tizen TV into a small save server on your hom
 ```mermaid
 flowchart LR
     subgraph clients["Home network clients"]
-        pc["PC with curl or PowerShell"]
+        other["Any HTTP client"]
         aurora["Aurora launcher (planned)"]
     end
     subgraph tv["Samsung TV"]
@@ -30,7 +30,7 @@ flowchart LR
     screen -->|starts| service
     screen -->|reads the index only| usb
     service -->|reads and writes| usb
-    pc -->|HTTP| service
+    other -->|HTTP| service
     aurora -.->|HTTP| service
 ```
 
@@ -41,7 +41,6 @@ The screen app never calls the API: it reads the index straight from the USB dri
 ```mermaid
 flowchart TD
     service["service.js<br/>TV entry point"] --> app["app.js<br/>wires everything"]
-    pcserver["servidor-pc.js<br/>PC entry point"] --> app
     app --> server["http/server.js<br/>routes and authentication"]
     server --> io["http/io.js<br/>streaming and size limit"]
     server --> users["domain/users.js"]
@@ -51,13 +50,11 @@ flowchart TD
     files --> versions
     users --> index["storage/index-store.js"]
     versions --> index
-    index --> disk{{"disk adapter"}}
-    versions --> disk
-    disk --> tvdisk["storage/tv-disk.js<br/>Tizen filesystem"]
-    disk --> pcdisk["pc-disk.js<br/>Node fs"]
+    index --> tvdisk["storage/tv-disk.js<br/>Tizen filesystem"]
+    versions --> tvdisk
 ```
 
-The domain code only sees the disk adapter, so the same server runs on the TV and on a PC.
+Only `storage/tv-disk.js` touches the Tizen filesystem.
 
 | Module | Responsibility |
 |---|---|
@@ -213,7 +210,7 @@ servers:
   - url: http://{host}:8099
     variables:
       host:
-        default: localhost
+        default: 192.168.0.10
         description: IP address shown on the TV screen
 security:
   - userToken: []
@@ -506,6 +503,8 @@ components:
 
 ## Installing on the TV
 
+The server runs only on the TV. A computer is needed just to install or update the app, because Samsung TVs do not install apps from a USB drive.
+
 > These steps have not been run on a real TV yet. Menu names come from Samsung's documentation and may vary between versions.
 
 ```mermaid
@@ -631,20 +630,6 @@ Press **OK** on the remote: the user and the file should appear on screen.
 | `pendrive não encontrado` on screen | USB drive not mounted; plug it in again and reopen the app |
 | `1010 : App install fail` | Usually the certificate: check the profile and the DUID |
 | TV not listed by `sdb devices` | Developer Mode on, PC IP correct, TV restarted |
-
-### Try it without a TV
-
-The same API runs on a PC, using a folder as the drive:
-
-```powershell
-New-Item -ItemType Directory -Force "$env:TEMP\pendrive"
-```
-
-```powershell
-$env:PENDRIVE = "$env:TEMP\pendrive"; $env:CHAVE_ADMIN = "local-test-key"; npm start
-```
-
-Then use `localhost` as `TV_IP` in another terminal.
 
 ## Remote control
 Up/Down: user. Left/Right: page. OK: refresh. Back: exit.

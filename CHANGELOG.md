@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Removed the PC server (`servidor-pc.js`, `npm start`): the API runs only on the TV
+
 ## 1.1.0 - 2026-12-27
 - File API (`/arquivos`) to sync save folders by path, with client modification time
 - Uploading unchanged content no longer creates a new version

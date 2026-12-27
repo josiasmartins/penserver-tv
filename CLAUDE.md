@@ -8,6 +8,8 @@ PenServer TV: servidor de saves na TV Samsung QLED 43" (Tizen, 2024), gravando e
 A API é consumida de fora da TV. Os dados são separados por usuário (há endpoint para criar usuário).
 Deve atender os saves dos emuladores do Aurora (github.com/josiasmartins/aurora-launcher).
 
+O servidor e a API rodam somente na TV. O usuário não roda nada no PC como servidor, apenas consome a API.
+
 ## Exigências
 Código muito organizado, boas práticas, alto desempenho e testes automatizados de todas as funcionalidades.
 README em inglês. `npm run coverage` exige 100% (Node 22.8+).

@@ -1,14 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const http = require('node:http');
-const { EventEmitter, once } = require('node:events');
+const { EventEmitter } = require('node:events');
 const io = require('../tv/service/http/io');
-const config = require('../tv/service/config');
-const iniciarPc = require('../servidor-pc');
 const { novaTv, subir } = require('./helpers');
 
 function respostaFalsa(aceita = true) {
@@ -73,22 +67,4 @@ test('serviço: falha ao montar a aplicação é registrada', (t) => {
   servico.onStart();
   assert.strictEqual(log.mock.calls[0].arguments[0], 'índice corrompido');
   servico.onExit();
-});
-
-test('servidor do PC: exige configuração e responde', async (t) => {
-  assert.throws(() => iniciarPc({}), /Defina/);
-  assert.throws(() => iniciarPc({ PENDRIVE: '.' }), /Defina/);
-  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'saves-'));
-  t.mock.method(console, 'log', () => {});
-  const porta = config.PORTA;
-  config.PORTA = 0;
-  t.after(() => { config.PORTA = porta; fs.rmSync(pasta, { recursive: true }); });
-  for (const env of [{ PORTA: 0 }, {}]) {
-    const servidor = iniciarPc({ PENDRIVE: pasta, CHAVE_ADMIN: 'k', ...env });
-    await once(servidor, 'listening');
-    const status = await new Promise((ok) => http.get(`http://127.0.0.1:${servidor.address().port}/x`, (r) => { r.resume(); ok(r.statusCode); }));
-    assert.strictEqual(status, 401);
-    servidor.closeAllConnections();
-    servidor.close();
-  }
 });

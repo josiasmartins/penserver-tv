@@ -2,32 +2,12 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const discoPc = require('../pc-disk');
 const config = require('../tv/service/config');
 const { novaTv } = require('./helpers');
 
 const TV = path.join(__dirname, '..', 'tv');
 const ler = (arquivo) => fs.readFileSync(path.join(TV, arquivo), 'utf8');
-
-test('disco do PC grava e lê em blocos', (t) => {
-  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'saves-'));
-  t.after(() => fs.rmSync(pasta, { recursive: true }));
-  const disco = discoPc(pasta);
-  const escritor = disco.escritor('a');
-  escritor.escrever(Buffer.from('ab'));
-  escritor.escrever(Buffer.from('cd'));
-  escritor.fechar();
-  const leitor = disco.leitor('a');
-  assert.strictEqual(leitor.ler(3).toString(), 'abc');
-  assert.strictEqual(leitor.ler(3).toString(), 'd');
-  leitor.fechar();
-  disco.gravar('b', Buffer.from('x'));
-  assert.strictEqual(disco.ler('b').toString(), 'x');
-  disco.remover('b');
-  assert.strictEqual(disco.existe('b'), false);
-});
 
 test('serviço: inicia uma vez, responde e encerra', async (t) => {
   const tv = novaTv();
