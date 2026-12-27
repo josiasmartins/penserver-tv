@@ -197,9 +197,6 @@ Names must match `^[a-z0-9-]{1,80}$`. Maximum upload size: 128 MB.
 
 The full contract in OpenAPI 3 (Swagger). GitHub does not render Swagger UI, so to try it paste the block into [Swagger Editor](https://editor.swagger.io).
 
-<details>
-<summary>Show openapi.yaml</summary>
-
 ```yaml
 openapi: 3.0.3
 info:
@@ -499,8 +496,6 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 ```
 
-</details>
-
 ## Installing on the TV
 
 The server runs only on the TV. A computer is needed just to install or update the app, because Samsung TVs do not install apps from a USB drive.
@@ -509,28 +504,39 @@ The server runs only on the TV. A computer is needed just to install or update t
 
 ```mermaid
 flowchart TD
-    a["1. Install Tizen Studio"] --> b["2. Enable Developer Mode on the TV"]
-    b --> c["3. Connect the PC to the TV"]
-    c --> d["4. Create a Samsung certificate"]
-    d --> e["5. Set your admin key in a copy of tv/"]
-    e --> f["6. Build, sign and install"]
-    f --> g{"7. Does the API answer?"}
-    g -->|401| h["Create a user and test an upload"]
-    g -->|503| e
-    g -->|no answer| i["See Troubleshooting"]
+    a["1. Download Tizen Studio"] --> b["2. Install it with the TV extensions"]
+    b --> c["3. Enable Developer Mode on the TV"]
+    c --> d["4. Connect the PC to the TV"]
+    d --> e["5. Create a Samsung certificate"]
+    e --> f["6. Set your admin key in a copy of tv/"]
+    f --> g["7. Build, sign and install"]
+    g --> h{"8. Does the API answer?"}
+    h -->|401| i["Create a user and test an upload"]
+    h -->|503| f
+    h -->|no answer| j["See Troubleshooting"]
 ```
 
 ### You need
 
-- A Samsung Tizen TV and a Windows PC on the same network
+- A Samsung Tizen TV and a Windows PC (64-bit) on the same network
 - A USB drive plugged into the TV
 - A Samsung account, for the certificate
+- A JDK, 1.8 or newer (`java -version` shows it)
+- 6 GB of free disk space and 4 GB of RAM
+- This repository: `git clone https://github.com/josiasmartins/penserver-tv.git`, or **Code > Download ZIP** on GitHub
 
-### 1. Install the tools
+### 1. Download Tizen Studio
 
-Install [Tizen Studio](https://developer.tizen.org/development/tizen-studio/download) and the [TV Extension](https://developer.samsung.com/smarttv/develop/tools/tv-extension/download.html). The commands below assume `C:\tizen-studio`.
+Get `web-ide_Tizen_Studio_6.1_windows-64.exe` (about 630 MB) from the [official download folder](https://download.tizen.org/sdk/Installer/tizen-studio_6.1/).
 
-### 2. Enable Developer Mode
+### 2. Install it with the TV extensions
+
+1. Run the installer and accept the license.
+2. Choose the install folder. The commands below assume `C:\tizen-studio`; adjust them if you pick another.
+3. Keep **Launch the Package Manager** checked and click **Finish**.
+4. In Package Manager, open the **Extension SDK** tab and install **TV Extensions** and **Samsung Certificate Extension** (2.0.73 or newer).
+
+### 3. Enable Developer Mode
 
 1. On the TV, open **Apps**.
 2. Type **12345** with the remote.
@@ -540,11 +546,13 @@ Install [Tizen Studio](https://developer.tizen.org/development/tizen-studio/down
 
 Note the TV's IP address in its network settings.
 
-### 3. Connect
+### 4. Connect
 
-In Tizen Studio open **Tools > Device Manager > Remote Device Manager**, click **+**, enter the TV's IP address and switch **Connection** on.
+1. In Tizen Studio open **Tools > Device Manager > Remote Device Manager** and click **+**.
+2. Enter the TV's IP address and switch **Connection** on.
+3. Right-click the TV in Device Manager and choose **Permit to install applications**, if the option is there.
 
-### 4. Certificate
+### 5. Certificate
 
 1. Open **Tools > Certificate Manager** and click **+**.
 2. Choose **Samsung**, then **TV**, and name the profile `PenServer`.
@@ -553,7 +561,7 @@ In Tizen Studio open **Tools > Device Manager > Remote Device Manager**, click *
 
 Back up the author certificate: updates must be signed with the same one.
 
-### 5. Set the admin key
+### 6. Set the admin key
 
 Work on a copy, so the real key never reaches Git. From the repository folder:
 
@@ -567,7 +575,7 @@ notepad ..\penserver-tv-instalar\service\config.js
 
 Change `CHAVE_ADMIN` only. Leave `CHAVE_PADRAO` as it is. Use a long random value.
 
-### 6. Build, sign and install
+### 7. Build, sign and install
 
 From the repository folder:
 
@@ -589,7 +597,7 @@ Replace `TV_NAME` with the name listed by the last command:
 C:\tizen-studio\tools\ide\bin\tizen.bat install -n "PenServer TV.wgt" -t TV_NAME -- ..\penserver-tv-instalar\.buildResult
 ```
 
-### 7. Test
+### 8. Test
 
 Open the app on the TV. In the commands below replace `TV_IP`, `ADMIN_KEY` and `TOKEN` with your values.
 
@@ -618,6 +626,10 @@ Invoke-RestMethod -Uri http://TV_IP:8099/arquivos -Headers @{ Authorization = "B
 ```
 
 Press **OK** on the remote: the user and the file should appear on screen.
+
+### Updating the app
+
+Data stays on the USB drive. Get the new code, delete the old `penserver-tv-instalar` folder, then repeat steps 6 and 7 with the **same** certificate and admin key.
 
 ### Troubleshooting
 
