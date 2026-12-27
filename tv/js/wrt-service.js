@@ -3,7 +3,7 @@ import { Service } from 'wrt:service';
 
 const estado = document.getElementById('estado');
 try {
-  new Service('PenSrv0001.PenServerTV.service').start();
+  new Service('PenSrv0001.PenServerService').start();
   estado.textContent = 'Serviço solicitado';
 } catch (e) {
   estado.textContent = 'Erro ao iniciar: ' + e.message;

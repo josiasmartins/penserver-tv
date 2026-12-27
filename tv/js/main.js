@@ -52,7 +52,7 @@
       try {
         env.tizen.application.launchAppControl(
           new env.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/pick'),
-          'PenSrv0001.PenServerTV.service',
+          'PenSrv0001.PenServerService',
           function () { mostrar('estado', 'Serviço iniciado'); },
           function (e) { mostrar('estado', 'Erro ao iniciar: ' + e.message); });
       } catch (e) {

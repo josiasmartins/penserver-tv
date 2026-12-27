@@ -164,7 +164,9 @@ erDiagram
 ### Limits and known risks
 
 - Plain HTTP: use it only on your home network.
-- Not yet validated on a real TV. Background services may fail to start on newer Tizen versions.
+- A USB drive plugged in after the service has started is not detected. Plug it in before opening the app.
+- The service keeps running after the app is closed, and reinstalling does not replace it: unplug the TV after an update.
+- After a TV restart, open the app once to start the server.
 - The whole index is rewritten on each new version, so uploads get slower as the number of files grows.
 - The TV screen has no password.
 
@@ -502,7 +504,7 @@ components:
 
 The server runs only on the TV. A computer is needed just to install or update the app, because Samsung TVs do not install apps from a USB drive.
 
-> These steps have not been run on a real TV yet. Menu names come from Samsung's documentation and may vary between versions.
+> Tested from Windows on a QN43QEF1AGXZD (Tizen 10). Menu names may vary between versions.
 
 ```mermaid
 flowchart TD
@@ -541,10 +543,10 @@ Get `web-ide_Tizen_Studio_6.1_windows-64.exe` (about 630 MB) from the [official 
 ### 3. Enable Developer Mode
 
 1. On the TV, open **Apps**.
-2. Type **12345** with the remote.
+2. Open the apps **Settings** (required on 2024 and newer models) and type **12345**. The **123** button shows a number pad.
 3. Switch **Developer mode** to **On**.
 4. Enter the **PC's** IP address. `ipconfig` shows it.
-5. Restart the TV.
+5. Restart the TV: unplug it for 30 seconds, or hold the power button until the Samsung logo appears.
 
 Note the TV's IP address in its network settings.
 
@@ -597,6 +599,20 @@ Replace `TV_NAME` with the name listed by the last command:
 
 ```powershell
 C:\tizen-studio\tools\ide\bin\tizen.bat install -n "PenServer TV.wgt" -t TV_NAME -- ..\penserver-tv-instalar\.buildResult
+```
+
+If it only says `Failed to install`, ask the TV for the reason:
+
+```powershell
+Copy-Item "..\penserver-tv-instalar\.buildResult\PenServer TV.wgt" ..\penserver.wgt
+```
+
+```powershell
+C:\tizen-studio\tools\sdb.exe push ..\penserver.wgt /home/owner/share/tmp/sdk_tools/tmp/penserver.wgt
+```
+
+```powershell
+C:\tizen-studio\tools\sdb.exe shell 0 vd_appinstall PenSrv0001.PenServerTV /home/owner/share/tmp/sdk_tools/tmp/penserver.wgt
 ```
 
 ### 8. Test
@@ -656,5 +672,5 @@ After changing `src/service`, run `npm run build`; a test fails if the bundle is
 Node 22.8 or newer: `npm test` or `npm run coverage`.
 
 ## Status
-Tested with a simulated TV only. It has not been validated on a real TV yet.
+Automated tests use a simulated TV. Installation, the API and writing to the USB drive were also checked on a QN43QEF1AGXZD (Tizen 10).
 The API uses plain HTTP, so keep it on your home network.

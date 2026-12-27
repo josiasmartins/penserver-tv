@@ -26,9 +26,11 @@ test('serviço: inicia uma vez, responde e encerra', async (t) => {
 
 test('pacote: arquivos e identificadores conferem', () => {
   const xml = ler('config.xml');
-  assert.ok(xml.includes('PenSrv0001.PenServerTV.service'));
-  assert.ok(ler('js/main.js').includes('PenSrv0001.PenServerTV.service'));
-  assert.ok(ler('js/wrt-service.js').includes("new Service('PenSrv0001.PenServerTV.service')"));
+  // Tizen 10 rejects a service ID with more than one dot (install failed[118, -4])
+  assert.match(xml, /<tizen:service id="PenSrv0001\.[A-Za-z0-9]+">/);
+  assert.ok(xml.includes('PenSrv0001.PenServerService'));
+  assert.ok(ler('js/main.js').includes('PenSrv0001.PenServerService'));
+  assert.ok(ler('js/wrt-service.js').includes("new Service('PenSrv0001.PenServerService')"));
   const paginas = [...ler('index.html').matchAll(/(?:src|href)="(?!\$)([^"]+)"/g)].map((m) => m[1]);
   for (const arquivo of ['index.html', 'icon.png', 'service/service.js', 'js/wrt-service.js', ...paginas]) {
     assert.ok(fs.existsSync(path.join(TV, arquivo)), arquivo);

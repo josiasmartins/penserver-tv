@@ -11,7 +11,7 @@
   <tizen:privilege name="http://tizen.org/privilege/filesystem.write"/>
   <tizen:privilege name="http://tizen.org/privilege/internet"/>
   <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
-  <tizen:service id="PenSrv0001.PenServerTV.service">
+  <tizen:service id="PenSrv0001.PenServerService">
     <tizen:content src="service/service.js"/>
     <tizen:name>service</tizen:name>
   </tizen:service>

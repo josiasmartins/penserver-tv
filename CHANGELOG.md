@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Fixed installation on Tizen 10: the TV rejects the service ID `PenSrv0001.PenServerTV.service`; it is now `PenSrv0001.PenServerService`
 - Tizen 9: the service is a single bundled file, started through `wrt:service`, and listens as soon as it loads
 - If the USB drive is unavailable, the server answers 503 with the reason
 - Server sources moved to `src/service`
