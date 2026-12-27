@@ -1,6 +1,7 @@
 'use strict';
 
 var http = require('http');
+var querystring = require('querystring');
 var erro = require('../errors');
 var io = require('./io');
 var cripto = require('../domain/crypto');
@@ -11,6 +12,7 @@ function criarServidor(deps) {
   var config = deps.config;
   var usuarios = deps.usuarios;
   var saves = deps.saves;
+  var arquivos = deps.arquivos;
   var hashAdmin = cripto.sha256(config.CHAVE_ADMIN || '');
 
   function falhar(res, e) {
@@ -43,9 +45,22 @@ function criarServidor(deps) {
           envio.cancelar();
           throw falha;
         }
-        io.json(res, 201, envio.concluir());
+        var versao = envio.concluir();
+        io.json(res, envio.novo ? 201 : 200, versao);
       });
     });
+  }
+
+  function rotearArquivos(req, res, usuario, rota, query) {
+    var caminho = query.caminho;
+    var soHistorico = rota === '/arquivos/versoes';
+    if (req.method === 'PUT' && !soHistorico) {
+      return enviarSave(req, res, arquivos.iniciarEnvio(usuario, caminho, query.modificado));
+    }
+    if (req.method !== 'GET') throw erro(405, 'método não permitido');
+    if (soHistorico) return io.json(res, 200, arquivos.historico(usuario, caminho));
+    if (caminho === undefined) return io.json(res, 200, arquivos.listar(usuario));
+    return io.enviar(res, arquivos.abrir(usuario, caminho, query.versao), config.BLOCO);
   }
 
   function rotear(req, res) {
@@ -53,11 +68,15 @@ function criarServidor(deps) {
       throw erro(503, 'defina a chave de administrador');
     }
     var token = (req.headers.authorization || '').replace(/^Bearer /, '');
-    var url = req.url.split('?')[0];
+    var partes = req.url.split('?');
+    var url = partes[0];
 
     if (url === '/usuarios' && req.method === 'POST') return criarUsuario(req, res, token);
 
     var usuario = usuarios.autenticar(token);
+    if (url === '/arquivos' || url === '/arquivos/versoes') {
+      return rotearArquivos(req, res, usuario, url, querystring.parse(partes.slice(1).join('?')));
+    }
     var rota = ROTA_SAVES.exec(url);
     if (!rota) throw erro(404, 'rota não encontrada');
     var emulador = rota[1], jogo = rota[2], versao = rota[3];

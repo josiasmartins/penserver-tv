@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const criarIndice = require('../tv/service/storage/index-store');
 const criarUsuarios = require('../tv/service/domain/users');
 const criarSaves = require('../tv/service/domain/saves');
+const criarVersoes = require('../tv/service/domain/versions');
 const discoTv = require('../tv/service/storage/tv-disk');
 const validar = require('../tv/service/domain/validation');
 const { novaTv } = require('./helpers');
@@ -36,7 +37,8 @@ test('índice: usa a cópia e nunca zera um índice ilegível', () => {
 
 test('saves: envio, ordem, cancelamento e arquivo vazio', () => {
   const tv = novaTv();
-  const saves = criarSaves(criarIndice(discoTv('usb')), discoTv('usb'));
+  const indice = criarIndice(discoTv('usb'));
+  const saves = criarSaves(indice, criarVersoes(indice, discoTv('usb'), 10));
   const enviar = (texto) => {
     const envio = saves.iniciarEnvio('ana', 'mgba', 'jogo');
     envio.escrever(Buffer.from(texto));

@@ -14,6 +14,6 @@ README em inglês. `npm run coverage` exige 100% (Node 22.8+).
 
 ## Situação
 - Testado só com TV simulada; falta validar na TV real (serviço em segundo plano, porta 8099, escrita no pendrive).
-- Publicado em github.com/josiasmartins/penserver-tv (privado), com a release v1.0.0.
+- Publicado em github.com/josiasmartins/penserver-tv (privado), com as releases v1.0.0 e v1.1.0 (API por arquivo, para o Aurora).
 - Trocar `CHAVE_ADMIN` em tv/service/config.js antes de instalar, sem enviar a chave real ao GitHub.
-- Em aberto: acesso só em casa ou também pela internet; integração com o Aurora.
+- Em aberto: acesso só em casa ou também pela internet; integração com o Aurora (falta o lado do aurora-launcher: destino PenServer).

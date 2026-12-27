@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0 - 2026-12-27
+- File API (`/arquivos`) to sync save folders by path, with client modification time
+- Uploading unchanged content no longer creates a new version
+- Only the last 10 versions of each save or file are kept (before: all of them)
+- Maximum upload raised from 32 MB to 128 MB
+
 ## 1.0.0 - 2026-12-27
 - HTTP API to create users and store versioned emulator saves on a USB drive
 - On-TV screen to browse users and records

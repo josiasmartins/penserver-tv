@@ -11,16 +11,28 @@
     };
   }
 
+  /* Chave "usuario/console/resto/do/caminho": o console vai na primeira coluna. */
+  function registroDeArquivo(chave, versao) {
+    var item = registro(chave, versao);
+    var partes = chave.split('/');
+    item.jogo = partes.slice(2).join('/');
+    return item;
+  }
+
   /* Só os nomes e os saves: o hash dos tokens nunca vai para a tela. */
   function agrupar(indice) {
     var porUsuario = Object.create(null);
     Object.keys(indice.usuarios).forEach(function (nome) { porUsuario[nome] = []; });
-    Object.keys(indice.saves).forEach(function (chave) {
-      indice.saves[chave].forEach(function (save) {
-        var item = registro(chave, save);
-        if (porUsuario[item.usuario]) porUsuario[item.usuario].push(item);
+    function juntar(mapa, converter) {
+      Object.keys(mapa).forEach(function (chave) {
+        mapa[chave].forEach(function (versao) {
+          var item = converter(chave, versao);
+          if (porUsuario[item.usuario]) porUsuario[item.usuario].push(item);
+        });
       });
-    });
+    }
+    juntar(indice.saves, registro);
+    juntar(indice.arquivos || {}, registroDeArquivo);
     return Object.keys(porUsuario).sort().map(function (nome) {
       return { nome: nome, registros: porUsuario[nome].sort(function (a, b) { return b.data - a.data; }) };
     });
