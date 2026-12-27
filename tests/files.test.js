@@ -2,10 +2,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const records = require('../tv/js/records');
-const config = require('../tv/service/config');
-const validar = require('../tv/service/domain/validation');
-const criarApp = require('../tv/service/app');
-const discoTv = require('../tv/service/storage/tv-disk');
+const config = require('../src/service/config');
+const validar = require('../src/service/domain/validation');
+const criarApp = require('../src/service/app');
+const discoTv = require('../src/service/storage/tv-disk');
 const { subir } = require('./helpers');
 
 const CAMINHO = "PlayStation 2/_Compartilhado/pcsx2/memcards/Mcd 001 ção & 'x'+y.ps2";

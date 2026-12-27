@@ -13,6 +13,7 @@ function fakeDom() {
   const ids = {};
   const teclas = {};
   return {
+    body: elemento('body'),
     createElement: elemento,
     getElementById: (id) => (ids[id] = ids[id] || elemento('div')),
     addEventListener: (nome, funcao) => { teclas[nome] = funcao; },

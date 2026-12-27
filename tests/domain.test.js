@@ -1,12 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const criarIndice = require('../tv/service/storage/index-store');
-const criarUsuarios = require('../tv/service/domain/users');
-const criarSaves = require('../tv/service/domain/saves');
-const criarVersoes = require('../tv/service/domain/versions');
-const discoTv = require('../tv/service/storage/tv-disk');
-const validar = require('../tv/service/domain/validation');
+const criarIndice = require('../src/service/storage/index-store');
+const criarUsuarios = require('../src/service/domain/users');
+const criarSaves = require('../src/service/domain/saves');
+const criarVersoes = require('../src/service/domain/versions');
+const discoTv = require('../src/service/storage/tv-disk');
+const validar = require('../src/service/domain/validation');
 const { novaTv } = require('./helpers');
 
 test('validação de nomes', () => {

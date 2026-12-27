@@ -23,7 +23,7 @@ flowchart LR
     end
     subgraph tv["Samsung TV"]
         screen["Screen app<br/>tv/index.html + tv/js"]
-        service["Background service<br/>tv/service<br/>HTTP port 8099"]
+        service["Background service<br/>tv/service/service.js<br/>HTTP port 8099"]
         usb[("USB drive<br/>index.json, index.bak<br/>save-*.bin")]
     end
     remote["TV remote"] --> screen
@@ -37,6 +37,8 @@ flowchart LR
 The screen app never calls the API: it reads the index straight from the USB drive.
 
 ### Server layers
+
+The server source is in `src/service`. `npm run build` bundles it into the single file `tv/service/service.js`, because Tizen 9 only runs single-file services.
 
 ```mermaid
 flowchart TD
@@ -157,7 +159,7 @@ erDiagram
 | 409 | User already exists |
 | 413 | Upload larger than the limit |
 | 500 | Storage failure |
-| 503 | `CHAVE_ADMIN` still has its default value |
+| 503 | `CHAVE_ADMIN` still has its default value, or the drive is unavailable (see `erro`) |
 
 ### Limits and known risks
 
@@ -390,7 +392,7 @@ components:
     adminKey:
       type: http
       scheme: bearer
-      description: The CHAVE_ADMIN value from config.js
+      description: The CHAVE_ADMIN value set in service.js
     userToken:
       type: http
       scheme: bearer
@@ -490,7 +492,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotConfigured:
-      description: CHAVE_ADMIN still has its default value.
+      description: CHAVE_ADMIN still has its default value, or the USB drive is unavailable.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -570,10 +572,10 @@ Copy-Item -Recurse tv ..\penserver-tv-instalar
 ```
 
 ```powershell
-notepad ..\penserver-tv-instalar\service\config.js
+notepad ..\penserver-tv-instalar\service\service.js
 ```
 
-Change `CHAVE_ADMIN` only. Leave `CHAVE_PADRAO` as it is. Use a long random value.
+Near the top of the file, change `CHAVE_ADMIN` only. Leave `CHAVE_PADRAO` as it is. Use a long random value.
 
 ### 7. Build, sign and install
 
@@ -637,7 +639,7 @@ Data stays on the USB drive. Get the new code, delete the old `penserver-tv-inst
 |---|---|
 | `The remote name could not be resolved` | A placeholder such as `TV_IP` was not replaced |
 | Connection refused or timeout | TV on, app opened, same network, correct IP. The service may not have started, even if the screen says it did |
-| `503` | `CHAVE_ADMIN` was not changed in the installed copy |
+| `503` | Read `erro` in the response: the admin key was not changed, or the USB drive is unavailable |
 | `401` with a token | Wrong or incomplete token |
 | `pendrive não encontrado` on screen | USB drive not mounted; plug it in again and reopen the app |
 | `1010 : App install fail` | Usually the certificate: check the profile and the DUID |
@@ -649,6 +651,8 @@ Up/Down: user. Left/Right: page. OK: refresh. Back: exit.
 The screen has no password: anyone using the TV can see user names and records.
 
 ## Tests
+After changing `src/service`, run `npm run build`; a test fails if the bundle is out of date.
+
 Node 22.8 or newer: `npm test` or `npm run coverage`.
 
 ## Status

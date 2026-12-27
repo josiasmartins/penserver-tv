@@ -1,7 +1,7 @@
 'use strict';
-const criarApp = require('../tv/service/app');
-const config = require('../tv/service/config');
-const discoTv = require('../tv/service/storage/tv-disk');
+const criarApp = require('../src/service/app');
+const config = require('../src/service/config');
+const discoTv = require('../src/service/storage/tv-disk');
 const fakeTizen = require('./fake-tizen');
 
 function novaTv() {

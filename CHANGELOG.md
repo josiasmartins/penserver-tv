@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Tizen 9: the service is a single bundled file, started through `wrt:service`, and listens as soon as it loads
+- If the USB drive is unavailable, the server answers 503 with the reason
+- Server sources moved to `src/service`
+- Green accent colors on the TV screen
 - Removed the PC server (`servidor-pc.js`, `npm start`): the API runs only on the TV
 
 ## 1.1.0 - 2026-12-27

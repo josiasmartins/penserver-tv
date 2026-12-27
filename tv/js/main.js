@@ -47,16 +47,35 @@
       if (acoes[e.keyCode]) acoes[e.keyCode]();
     });
 
+    /* Até o Tizen 8. */
+    function iniciarClassico() {
+      try {
+        env.tizen.application.launchAppControl(
+          new env.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/pick'),
+          'PenSrv0001.PenServerTV.service',
+          function () { mostrar('estado', 'Serviço iniciado'); },
+          function (e) { mostrar('estado', 'Erro ao iniciar: ' + e.message); });
+      } catch (e) {
+        mostrar('estado', 'Erro: ' + e.message);
+      }
+    }
+
+    function iniciarServico() {
+      var versao = /Tizen (\d+)/.exec(env.navigator ? env.navigator.userAgent : '');
+      if (!versao || Number(versao[1]) < 9) return iniciarClassico();
+      var script = doc.createElement('script');
+      script.type = 'module';
+      script.src = 'js/wrt-service.js';
+      script.onerror = iniciarClassico;
+      doc.body.appendChild(script);
+    }
+
     try {
       mostrar('endereco', 'http://' + env.webapis.network.getIp() + ':8099');
-      env.tizen.application.launchAppControl(
-        new env.tizen.ApplicationControl('http://tizen.org/appcontrol/operation/pick'),
-        'PenSrv0001.PenServerTV.service',
-        function () { mostrar('estado', 'Serviço iniciado'); },
-        function (e) { mostrar('estado', 'Erro ao iniciar: ' + e.message); });
     } catch (e) {
-      mostrar('estado', 'Erro: ' + e.message);
+      mostrar('erro', 'Erro ao ler o endereço: ' + e.message);
     }
+    iniciarServico();
     atualizar();
   }
 

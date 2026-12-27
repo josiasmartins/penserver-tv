@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
-const io = require('../tv/service/http/io');
+const io = require('../src/service/http/io');
 const { novaTv, subir } = require('./helpers');
 
 function respostaFalsa(aceita = true) {
@@ -57,14 +57,4 @@ test('API: chave vazia, falha depois do cabeçalho e rota sem token', async (t) 
   const salvo = await (await chamar('PUT', '/saves/a/b?x=1', ana, 'abc')).json();
   t.mock.method(tv.filesystem, 'openFile', () => ({ readData: () => new Uint8Array(0), close() {} }));
   await assert.rejects(async () => (await chamar('GET', `/saves/a/b/${salvo.versao}`, ana)).arrayBuffer());
-});
-
-test('serviço: falha ao montar a aplicação é registrada', (t) => {
-  const tv = novaTv();
-  tv.arquivos.set('usb/index.json', Buffer.from('{'));
-  const log = t.mock.method(console, 'log', () => {});
-  const servico = require('../tv/service/service');
-  servico.onStart();
-  assert.strictEqual(log.mock.calls[0].arguments[0], 'índice corrompido');
-  servico.onExit();
 });

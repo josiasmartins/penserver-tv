@@ -113,3 +113,37 @@ test('tela: sem usuários e com erros', () => {
   vazio.doc.apertar(TECLAS.OK);
   assert.match(vazio.texto('erro'), /pendrive não encontrado/);
 });
+
+test('tela: a partir do Tizen 9 carrega o módulo wrt:service, com o modo antigo de reserva', () => {
+  let classico = 0;
+  const abrirCom = (userAgent) => {
+    const tv = tvCom(INDICE);
+    tv.ApplicationControl = function () {};
+    tv.application = { launchAppControl: (c, id, ok) => { classico += 1; ok(); } };
+    const doc = fakeDom();
+    start(doc, { tizen: tv, navigator: { userAgent }, webapis: { network: { getIp: () => 'ip' } } });
+    return doc.body.children;
+  };
+
+  assert.strictEqual(abrirCom('(SMART-TV; LINUX; Tizen 8.0)').length, 0);
+  assert.strictEqual(classico, 1);
+
+  const [script] = abrirCom('(SMART-TV; LINUX; Tizen 9.0)');
+  assert.deepStrictEqual([script.tag, script.type, script.src], ['script', 'module', 'js/wrt-service.js']);
+  assert.strictEqual(classico, 1);
+  script.onerror();
+  assert.strictEqual(classico, 2);
+});
+
+test('tela: sem endereço de rede, o serviço é iniciado mesmo assim', () => {
+  const tv = tvCom(INDICE);
+  tv.ApplicationControl = function () {};
+  tv.application = { launchAppControl: (c, id, ok) => ok() };
+  const doc = fakeDom();
+  let erro;
+  const mostrar = doc.getElementById('erro');
+  Object.defineProperty(mostrar, 'textContent', { set: (v) => { erro = erro || v; }, get: () => erro });
+  start(doc, { tizen: tv, webapis: { network: { getIp: () => { throw new Error('sem rede'); } } } });
+  assert.strictEqual(erro, 'Erro ao ler o endereço: sem rede');
+  assert.strictEqual(doc.getElementById('estado').textContent, 'Serviço iniciado');
+});
