@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Faster: the drive is written in 256 KB blocks, downloads use larger blocks and the TV screen reads the drive and the hardware less often
+- New TV screen with a side menu: home, saves, storage, hardware, live monitor and about
+- Button on the TV screen to turn the server off and on
+- Green app icon
+- A USB drive plugged in after the service started is now detected on the next request
 - Fixed installation on Tizen 10: the TV rejects the service ID `PenSrv0001.PenServerTV.service`; it is now `PenSrv0001.PenServerService`
 - Tizen 9: the service is a single bundled file, started through `wrt:service`, and listens as soon as it loads
 - If the USB drive is unavailable, the server answers 503 with the reason

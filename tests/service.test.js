@@ -45,6 +45,43 @@ test('serviço: sem pendrive responde o motivo e tenta de novo depois', async (t
   assert.strictEqual((await pedir()).erro, 'defina a chave de administrador');
 });
 
+test('serviço: acha o pendrive conectado depois, sem reiniciar', async (t) => {
+  const { tv, servico, pedir } = await preparar(t);
+  const discos = tv.filesystem.listStorages;
+  const buscas = [];
+  tv.filesystem.listStorages = (ok) => buscas.push(ok);
+  servico.onStart();
+
+  const pedidos = [pedir(), pedir()];
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.strictEqual(buscas.length, 1);
+  buscas[0]([]);
+  for (const resposta of await Promise.all(pedidos)) assert.strictEqual(resposta.status, 503);
+
+  tv.filesystem.listStorages = discos;
+  assert.strictEqual((await pedir()).erro, 'defina a chave de administrador');
+});
+
+test('serviço: o app na TV liga e desliga a API', async (t) => {
+  const { servico, pedir, porta } = await preparar(t);
+  const controle = (rota, method = 'GET') => fetch(`http://127.0.0.1:${porta}${rota}`,
+    { method, headers: { connection: 'close' } }).then((r) => r.json());
+  servico.onStart();
+  assert.deepStrictEqual(await controle('/servidor'), { ligado: true });
+  assert.deepStrictEqual(await controle('/servidor/desligar', 'POST'), { ligado: false });
+  assert.deepStrictEqual(await pedir(), { status: 503, erro: 'servidor desligado' });
+  assert.strictEqual((await controle('/servidor/ligar')).erro, 'servidor desligado');
+  assert.deepStrictEqual(await controle('/servidor/ligar', 'POST'), { ligado: true });
+});
+
+test('serviço: só endereços da própria TV controlam o servidor', () => {
+  const ehLocal = require('../src/service/http/local');
+  for (const endereco of ['127.0.0.1', '::ffff:127.0.0.1', '::1']) assert.ok(ehLocal(endereco), endereco);
+  assert.ok(ehLocal('192.168.1.6', '192.168.1.6'));
+  assert.ok(!ehLocal('192.168.1.9', '192.168.1.6'));
+  for (const endereco of ['192.168.1.9', '::ffff:10.0.0.1', '127.0.0.10', undefined]) assert.ok(!ehLocal(endereco), endereco);
+});
+
 test('serviço: erro da TV, índice ilegível e Tizen sem acesso a arquivos', async (t) => {
   const { tv, servico, pedir } = await preparar(t);
   tv.filesystem.listStorages = (ok, falha) => falha(new Error('falha da TV'));
@@ -62,12 +99,16 @@ test('serviço: erro da TV, índice ilegível e Tizen sem acesso a arquivos', as
 });
 
 test('serviço: porta ocupada é registrada', async (t) => {
-  const { servico, porta } = await preparar(t);
+  const { servico, pedir, porta } = await preparar(t);
   const ocupante = http.createServer().listen(porta, '0.0.0.0');
   await once(ocupante, 'listening');
-  t.after(() => ocupante.close());
+  t.after(() => ocupante.listening && ocupante.close());
   servico.onStart();
   await esperar(() => console.log.mock.calls.some((c) => /EADDRINUSE/.test(c.arguments[0])));
+
+  await new Promise((ok) => ocupante.close(ok));
+  servico.onStart();
+  assert.strictEqual((await pedir()).erro, 'defina a chave de administrador');
 });
 
 test('pacote: tv/service/service.js está em dia com src/service', () => {
@@ -93,4 +134,21 @@ test('pacote: o arquivo único sobe o servidor ao carregar', async (t) => {
   });
   assert.strictEqual(resposta.status, 201);
   assert.ok(tv.arquivos.has('usb/index.json'));
+});
+
+test('serviço: pedido de fora para desligar é recusado com o motivo', async (t) => {
+  const { servico, pedir, porta } = await preparar(t);
+  const local = require.resolve('../src/service/http/local');
+  require(local);
+  t.mock.method(require.cache[local], 'exports', () => false);
+  delete require.cache[require.resolve('../src/service/service')];
+  const recusador = require('../src/service/service');
+  t.after(() => recusador.onExit());
+  recusador.onStart();
+  const resposta = await fetch(`http://127.0.0.1:${porta}/servidor/desligar`,
+    { method: 'POST', headers: { connection: 'close' } });
+  assert.strictEqual(resposta.status, 403);
+  assert.match((await resposta.json()).erro, /só o app na TV/);
+  assert.strictEqual((await pedir()).erro, 'defina a chave de administrador');
+  assert.ok(servico);
 });

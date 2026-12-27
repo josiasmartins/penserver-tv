@@ -4,6 +4,9 @@
 var erro = require('../errors');
 var cripto = require('./crypto');
 
+/* Juntar os pedaços da rede reduz o número de gravações no pendrive, que são lentas e bloqueiam o serviço. */
+var BLOCO_ESCRITA = 262144;
+
 function criarVersoes(indice, disco, maximo) {
   function arquivoDe(versao) { return 'save-' + versao + '.bin'; }
 
@@ -21,6 +24,15 @@ function criarVersoes(indice, disco, maximo) {
     var escritor = disco.escritor(arquivoDe(versao));
     var tamanho = 0;
     var aberto = true;
+    var pendentes = [];
+    var acumulado = 0;
+
+    function descarregar() {
+      if (!acumulado) return;
+      escritor.escrever(pendentes.length === 1 ? pendentes[0] : Buffer.concat(pendentes, acumulado));
+      pendentes = [];
+      acumulado = 0;
+    }
 
     function fechar() {
       if (!aberto) return;
@@ -44,15 +56,23 @@ function criarVersoes(indice, disco, maximo) {
     var envio = {
       novo: false,
       escrever: function (bloco) {
-        escritor.escrever(bloco);
         hash.update(bloco);
         tamanho += bloco.length;
+        pendentes.push(bloco);
+        acumulado += bloco.length;
+        if (acumulado >= BLOCO_ESCRITA) descarregar();
       },
       cancelar: cancelar,
       concluir: function () {
         if (!tamanho) {
           cancelar();
           throw erro(400, 'arquivo vazio');
+        }
+        try {
+          descarregar();
+        } catch (e) {
+          cancelar();
+          throw e;
         }
         fechar();
         var sha256 = hash.digest('hex');
@@ -78,14 +98,19 @@ function criarVersoes(indice, disco, maximo) {
     return (mapa[id] || []).slice().reverse();
   }
 
+  function atual(mapa, id) {
+    var lista = mapa[id] || [];
+    return lista[lista.length - 1];
+  }
+
   /* Sem "versao", abre a mais nova. */
   function abrir(mapa, id, versao) {
-    var achada = listar(mapa, id).filter(function (v) { return !versao || v.versao === versao; })[0];
+    var achada = versao ? listar(mapa, id).filter(function (v) { return v.versao === versao; })[0] : atual(mapa, id);
     if (!achada) throw erro(404, 'versão não encontrada');
     return { tamanho: achada.tamanho, leitor: disco.leitor(arquivoDe(achada.versao)) };
   }
 
-  return { iniciarEnvio: iniciarEnvio, listar: listar, abrir: abrir };
+  return { iniciarEnvio: iniciarEnvio, listar: listar, atual: atual, abrir: abrir };
 }
 
 module.exports = criarVersoes;

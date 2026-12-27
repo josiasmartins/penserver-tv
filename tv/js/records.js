@@ -46,7 +46,20 @@
     return (bytes / 1048576).toFixed(1) + ' MB';
   }
 
-  var api = { POR_PAGINA: POR_PAGINA, agrupar: agrupar, paginas: paginas, tamanho: tamanho };
+  /* Totais de uma lista de usuários; os registros de cada um vêm do mais novo para o mais antigo. */
+  function resumo(usuarios) {
+    var total = { usuarios: usuarios.length, registros: 0, bytes: 0, ultimo: 0 };
+    usuarios.forEach(function (u) {
+      total.registros += u.registros.length;
+      u.registros.forEach(function (r) {
+        total.bytes += r.tamanho;
+        total.ultimo = Math.max(total.ultimo, r.data);
+      });
+    });
+    return total;
+  }
+
+  var api = { resumo: resumo, POR_PAGINA: POR_PAGINA, agrupar: agrupar, paginas: paginas, tamanho: tamanho };
   /* node:coverage ignore next 2 */  // caminho do navegador, testado em browser.test.js
   if (typeof module !== 'undefined') module.exports = api;
   else (root.Saves = root.Saves || {}).records = api;

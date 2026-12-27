@@ -7,5 +7,5 @@ module.exports = {
   TAMANHO_MAXIMO: 128 * 1024 * 1024,
   VERSOES: 10,
   TAMANHO_MAXIMO_JSON: 4 * 1024,
-  BLOCO: 64 * 1024
+  BLOCO: 256 * 1024
 };

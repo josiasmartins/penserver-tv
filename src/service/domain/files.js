@@ -25,7 +25,7 @@ function criarArquivos(indice, versoes) {
         .filter(function (id) { return id.indexOf(prefixo) === 0; })
         .sort()
         .map(function (id) {
-          return Object.assign({ caminho: id.slice(prefixo.length) }, versoes.listar(todos, id)[0]);
+          return Object.assign({ caminho: id.slice(prefixo.length) }, versoes.atual(todos, id));
         });
     },
     historico: function (usuario, caminho) {

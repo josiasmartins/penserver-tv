@@ -13,7 +13,7 @@ module.exports = {
   TAMANHO_MAXIMO: 128 * 1024 * 1024,
   VERSOES: 10,
   TAMANHO_MAXIMO_JSON: 4 * 1024,
-  BLOCO: 64 * 1024
+  BLOCO: 256 * 1024
 };
 };
 
@@ -82,7 +82,7 @@ function criarArquivos(indice, versoes) {
         .filter(function (id) { return id.indexOf(prefixo) === 0; })
         .sort()
         .map(function (id) {
-          return Object.assign({ caminho: id.slice(prefixo.length) }, versoes.listar(todos, id)[0]);
+          return Object.assign({ caminho: id.slice(prefixo.length) }, versoes.atual(todos, id));
         });
     },
     historico: function (usuario, caminho) {
@@ -196,6 +196,9 @@ modulos['domain/versions.js'] = function (module, require) {
 var erro = require('../errors');
 var cripto = require('./crypto');
 
+/* Juntar os pedaços da rede reduz o número de gravações no pendrive, que são lentas e bloqueiam o serviço. */
+var BLOCO_ESCRITA = 262144;
+
 function criarVersoes(indice, disco, maximo) {
   function arquivoDe(versao) { return 'save-' + versao + '.bin'; }
 
@@ -213,6 +216,15 @@ function criarVersoes(indice, disco, maximo) {
     var escritor = disco.escritor(arquivoDe(versao));
     var tamanho = 0;
     var aberto = true;
+    var pendentes = [];
+    var acumulado = 0;
+
+    function descarregar() {
+      if (!acumulado) return;
+      escritor.escrever(pendentes.length === 1 ? pendentes[0] : Buffer.concat(pendentes, acumulado));
+      pendentes = [];
+      acumulado = 0;
+    }
 
     function fechar() {
       if (!aberto) return;
@@ -236,15 +248,23 @@ function criarVersoes(indice, disco, maximo) {
     var envio = {
       novo: false,
       escrever: function (bloco) {
-        escritor.escrever(bloco);
         hash.update(bloco);
         tamanho += bloco.length;
+        pendentes.push(bloco);
+        acumulado += bloco.length;
+        if (acumulado >= BLOCO_ESCRITA) descarregar();
       },
       cancelar: cancelar,
       concluir: function () {
         if (!tamanho) {
           cancelar();
           throw erro(400, 'arquivo vazio');
+        }
+        try {
+          descarregar();
+        } catch (e) {
+          cancelar();
+          throw e;
         }
         fechar();
         var sha256 = hash.digest('hex');
@@ -270,14 +290,19 @@ function criarVersoes(indice, disco, maximo) {
     return (mapa[id] || []).slice().reverse();
   }
 
+  function atual(mapa, id) {
+    var lista = mapa[id] || [];
+    return lista[lista.length - 1];
+  }
+
   /* Sem "versao", abre a mais nova. */
   function abrir(mapa, id, versao) {
-    var achada = listar(mapa, id).filter(function (v) { return !versao || v.versao === versao; })[0];
+    var achada = versao ? listar(mapa, id).filter(function (v) { return v.versao === versao; })[0] : atual(mapa, id);
     if (!achada) throw erro(404, 'versão não encontrada');
     return { tamanho: achada.tamanho, leitor: disco.leitor(arquivoDe(achada.versao)) };
   }
 
-  return { iniciarEnvio: iniciarEnvio, listar: listar, abrir: abrir };
+  return { iniciarEnvio: iniciarEnvio, listar: listar, atual: atual, abrir: abrir };
 }
 
 module.exports = criarVersoes;
@@ -368,6 +393,18 @@ function enviar(res, arquivo, bloco) {
 }
 
 module.exports = { json: json, receber: receber, enviar: enviar };
+};
+
+modulos['http/local.js'] = function (module, require) {
+'use strict';
+
+/* Verdadeiro só para pedidos feitos de dentro da própria TV: pelo endereço interno,
+   ou quando origem e destino são o mesmo endereço (a TV chamando a si mesma pela rede). */
+function ehLocal(origem, destino) {
+  return /^(::1|(::ffff:)?127\.0\.0\.1)$/.test(origem) || (!!origem && origem === destino);
+}
+
+module.exports = ehLocal;
 };
 
 modulos['http/server.js'] = function (module, require) {
@@ -476,54 +513,99 @@ var http = require('http');
 var config = require('./config');
 var criarApp = require('./app');
 var discoTv = require('./storage/tv-disk');
+var ehLocal = require('./http/local');
 
 var servidor = null;
-var iniciando = false;
-var falhou = false;
+var app = null;
+var motivo = null;
+var esperando = [];
+var ligado = true;
 
-function escutar(novo) {
-  servidor = novo;
-  servidor.on('error', function (e) { console.log(e.message); });
-  servidor.listen(config.PORTA, '0.0.0.0');
-}
-
-/* Sem pendrive ou sem acesso a ele, responde o motivo em vez de ficar mudo. */
-function avisar(motivo) {
-  iniciando = false;
-  falhou = true;
-  console.log(motivo);
-  escutar(http.createServer(function (req, res) {
-    res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ erro: motivo }));
-  }));
-}
-
-function iniciar(discos) {
-  var pendrive = discos.filter(function (d) { return d.type === 'EXTERNAL' && d.state === 'MOUNTED'; })[0];
-  if (!pendrive) return avisar('pendrive não encontrado');
+/* Procura o pendrive e monta a aplicação; quem chega durante a busca aguarda a mesma resposta. */
+function procurar(depois) {
+  if (esperando.push(depois) > 1) return;
   try {
-    escutar(criarApp(discoTv(pendrive.label), config));
-    iniciando = false;
+    tizen.filesystem.listStorages(montar, falhar);
   } catch (e) {
-    avisar(e.message);
+    falhar(e);
   }
+}
+
+function montar(discos) {
+  var pendrive = discos.filter(function (d) { return d.type === 'EXTERNAL' && d.state === 'MOUNTED'; })[0];
+  if (!pendrive) return concluir('pendrive não encontrado');
+  try {
+    app = criarApp(discoTv(pendrive.label), config);
+    concluir(null);
+  } catch (e) {
+    falhar(e);
+  }
+}
+
+function falhar(e) { concluir(e.message); }
+
+function concluir(falha) {
+  motivo = falha;
+  if (falha) console.log(falha);
+  esperando.splice(0).forEach(function (depois) { depois(); });
+}
+
+function responder(res, status, corpo, cabecalhos) {
+  var todos = { 'Content-Type': 'application/json; charset=utf-8' };
+  for (var nome in cabecalhos) todos[nome] = cabecalhos[nome];
+  res.writeHead(status, todos);
+  res.end(JSON.stringify(corpo));
+}
+
+/* Estado da API (leitura livre); ligar e desligar só o app na própria TV (endereço local). */
+function controlar(req, res) {
+  var rota = /^\/servidor(?:\/(ligar|desligar))?$/.exec(req.url);
+  if (!rota) return false;
+  if (rota[1]) {
+    if (req.method !== 'POST') return false;
+    var origem = req.socket.remoteAddress;
+    if (!ehLocal(origem, req.socket.localAddress)) {
+      responder(res, 403, { erro: 'só o app na TV liga e desliga (pedido de ' + origem + ')' },
+        { 'Access-Control-Allow-Origin': '*' });
+      return true;
+    }
+    ligado = rota[1] === 'ligar';
+  }
+  responder(res, 200, { ligado: ligado }, { 'Access-Control-Allow-Origin': '*' });
+  return true;
+}
+
+/* Sem pendrive ou sem acesso a ele, procura de novo a cada pedido e responde o motivo. */
+function atender(req, res) {
+  if (controlar(req, res)) return;
+  if (!ligado) return responder(res, 503, { erro: 'servidor desligado' });
+  if (app) return app.emit('request', req, res);
+  procurar(function () {
+    if (app) return app.emit('request', req, res);
+    responder(res, 503, { erro: motivo });
+  });
+}
+
+function escutar() {
+  servidor = http.createServer(atender);
+  servidor.on('error', function (e) {
+    console.log(e.message);
+    servidor = null;
+  });
+  servidor.listen(config.PORTA, '0.0.0.0');
 }
 
 function parar() {
   if (servidor) servidor.close();
   servidor = null;
-  falhou = false;
+  app = null;
+  esperando = [];
+  ligado = true;
 }
 
 module.exports.onStart = function () {
-  if (iniciando || (servidor && !falhou)) return;
-  parar();
-  iniciando = true;
-  try {
-    tizen.filesystem.listStorages(iniciar, function (e) { avisar(e.message); });
-  } catch (e) {
-    avisar(e.message);
-  }
+  if (!servidor) escutar();
+  if (!app) procurar(function () {});
 };
 module.exports.onRequest = function () {};
 module.exports.onExit = parar;

@@ -6,7 +6,7 @@ A save-game server that runs on a Samsung Tizen TV and keeps everything on a USB
 - One account per user, authenticated by a bearer token (only its hash is stored)
 - Versioned binary saves, per emulator and game or per file path
 - The last 10 versions are kept; uploading unchanged content creates no new version
-- On-TV screen listing users and their records
+- TV screen with saves, storage, hardware, live CPU and memory monitor, and a server on/off button
 - Everything runs on the TV: other devices only consume the API
 
 ## Architecture
@@ -34,7 +34,7 @@ flowchart LR
     aurora -.->|HTTP| service
 ```
 
-The screen app never calls the API: it reads the index straight from the USB drive.
+The screen app reads the index straight from the USB drive. It calls the service only to turn the API on and off.
 
 ### Server layers
 
@@ -61,7 +61,7 @@ Only `storage/tv-disk.js` touches the Tizen filesystem.
 | Module | Responsibility |
 |---|---|
 | `http/server.js` | Routes, admin key and user token checks, error to status mapping |
-| `http/io.js` | Receives and sends in 64 KB blocks, enforces the 128 MB limit |
+| `http/io.js` | Receives the upload and sends downloads in 256 KB blocks, enforces the 128 MB limit |
 | `domain/users.js` | Creates users; keeps only the SHA-256 of each token |
 | `domain/saves.js` | One save per emulator and game |
 | `domain/files.js` | Files addressed by relative path, with modification time |
@@ -164,9 +164,10 @@ erDiagram
 ### Limits and known risks
 
 - Plain HTTP: use it only on your home network.
-- A USB drive plugged in after the service has started is not detected. Plug it in before opening the app.
+- Without a USB drive the API answers `503` and looks for one again on each request.
 - The service keeps running after the app is closed, and reinstalling does not replace it: unplug the TV after an update.
 - After a TV restart, open the app once to start the server.
+- The **Desligar servidor** button on the TV screen (press up to reach it, then **OK**) makes the API answer `503` until it is turned on again. Only the app on the TV can do this.
 - The whole index is rewritten on each new version, so uploads get slower as the number of files grows.
 - The TV screen has no password.
 
@@ -643,7 +644,7 @@ List the files:
 Invoke-RestMethod -Uri http://TV_IP:8099/arquivos -Headers @{ Authorization = "Bearer TOKEN" }
 ```
 
-Press **OK** on the remote: the user and the file should appear on screen.
+Open **Saves** on the TV screen: the user and the file should appear.
 
 ### Updating the app
 
@@ -657,12 +658,23 @@ Data stays on the USB drive. Get the new code, delete the old `penserver-tv-inst
 | Connection refused or timeout | TV on, app opened, same network, correct IP. The service may not have started, even if the screen says it did |
 | `503` | Read `erro` in the response: the admin key was not changed, or the USB drive is unavailable |
 | `401` with a token | Wrong or incomplete token |
-| `pendrive não encontrado` on screen | USB drive not mounted; plug it in again and reopen the app |
+| `pendrive não encontrado` on screen | USB drive not mounted; plug it in and send the request again |
 | `1010 : App install fail` | Usually the certificate: check the profile and the DUID |
 | TV not listed by `sdb devices` | Developer Mode on, PC IP correct, TV restarted |
 
 ## Remote control
-Up/Down: user. Left/Right: page. OK: refresh. Back: exit.
+Up/Down picks a page in the menu. OK or Right enters it, Left or Back returns to the menu, and Back on the menu exits.
+
+| Page | Shows |
+|---|---|
+| Início | Server status, API address, on/off button and totals |
+| Saves | Users and their records (Up/Down: user, Left/Right: page) |
+| Armazenamento | Disks reported by the TV and space used by each user |
+| Hardware | Model, firmware, Tizen, processor, memory, screen and network |
+| Monitor | CPU and memory use, measured every 2 seconds while the page is open |
+| Sobre | App version and project information |
+
+Items the TV does not report show as `não disponível`.
 
 The screen has no password: anyone using the TV can see user names and records.
 

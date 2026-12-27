@@ -5,6 +5,7 @@ const records = require('../tv/js/records');
 const reader = require('../tv/js/reader');
 const { start, TECLAS } = require('../tv/js/main');
 const fakeDom = require('./fake-dom');
+const { fakeServidor, textoDe } = fakeDom;
 const { novaTv } = require('./helpers');
 
 const save = (i) => ({ versao: `${1000 + i}-x`, tamanho: 100 });
@@ -19,7 +20,7 @@ function tvCom(indice) {
   return tv;
 }
 
-function abrir(indice = INDICE, launch = (c, id, ok) => ok()) {
+function abrir(indice = INDICE, launch = (c, id, ok) => ok(), extra = {}) {
   const tv = tvCom(indice);
   const estado = { saiu: false };
   tv.ApplicationControl = function () {};
@@ -28,11 +29,18 @@ function abrir(indice = INDICE, launch = (c, id, ok) => ok()) {
     getCurrentApplication: () => ({ exit: () => { estado.saiu = true; } })
   };
   const doc = fakeDom();
-  start(doc, { tizen: tv, webapis: { network: { getIp: () => '10.0.0.2' } } });
-  const texto = (id) => doc.getElementById(id).textContent;
-  const usuarios = () => doc.getElementById('usuarios').children.map((li) => li.textContent + li.className);
-  const linhas = () => doc.getElementById('registros').children.length;
-  return { tv, doc, estado, texto, usuarios, linhas };
+  const servidor = fakeServidor();
+  const env = { tizen: tv, fetch: servidor.fetch, webapis: { network: { getIp: () => '10.0.0.2' } }, ...extra };
+  start(doc, env);
+  const texto = (id) => textoDe(doc.getElementById(id));
+  const conteudo = () => texto('conteudo');
+  const achar = (e, filtro) => [e, ...e.children.flatMap((f) => achar(f, filtro))].filter(filtro);
+  const porTag = (tag) => achar(doc.getElementById('conteudo'), (e) => e.tag === tag);
+  const usuarios = () => porTag('li').map((li) => li.textContent + li.className);
+  const botao = () => achar(doc.getElementById('conteudo'), (e) => /^botao/.test(e.className))[0];
+  const menu = () => doc.getElementById('menu').children.map((li) => li.className);
+  const apertar = (...teclas) => teclas.forEach((t) => doc.apertar(TECLAS[t] || t));
+  return { tv, doc, env, servidor, estado, texto, conteudo, porTag, usuarios, botao, menu, apertar };
 }
 
 test('agrupa por usuário, ordena por data e não expõe o hash', () => {
@@ -70,39 +78,56 @@ test('leitura: vazio, cópia, corrompido, sem pendrive e erro da TV', () => {
   assert.strictEqual(ler(tv), 'falha');
 });
 
-test('tela: navegação, páginas, atualização e saída', () => {
+const assentar = () => new Promise((ok) => setImmediate(ok));
+
+test('tela: menu troca de página, entra, volta e sai', () => {
   const app = abrir();
   assert.strictEqual(app.texto('endereco'), 'http://10.0.0.2:8099');
   assert.strictEqual(app.texto('estado'), 'Serviço iniciado');
-  assert.deepStrictEqual(app.usuarios(), ['ana (12)foco', 'bia (0)']);
-  assert.strictEqual(app.linhas(), 10);
+  assert.deepStrictEqual(app.menu(), ['foco', '', '', '', '', '']);
+  assert.match(app.conteudo(), /Usuários \| 2 \| Versões gravadas \| 12 \| Espaço usado \| 1\.2 KB/);
 
-  app.doc.apertar(TECLAS.DIREITA);
-  app.doc.apertar(TECLAS.DIREITA);
-  assert.strictEqual(app.linhas(), 2);
-  assert.match(app.texto('resumo'), /página 2 de 2/);
-  app.doc.apertar(TECLAS.ESQUERDA);
-  assert.strictEqual(app.linhas(), 10);
-
-  app.doc.apertar(TECLAS.BAIXO);
-  app.doc.apertar(TECLAS.BAIXO);
-  assert.deepStrictEqual(app.usuarios(), ['ana (12)', 'bia (0)foco']);
-  assert.strictEqual(app.linhas(), 0);
-  app.doc.apertar(TECLAS.CIMA);
-  assert.strictEqual(app.linhas(), 10);
-
-  app.tv.arquivos.set('usb/index.json', Buffer.from('{"usuarios":{"caio":"h"},"saves":{}}'));
-  app.doc.apertar(TECLAS.OK);
-  assert.deepStrictEqual(app.usuarios(), ['caio (0)foco']);
-  app.doc.apertar(999);
-  app.doc.apertar(TECLAS.VOLTAR);
+  app.apertar('CIMA', 'BAIXO');
+  assert.deepStrictEqual(app.menu(), ['', 'foco', '', '', '', '']);
+  app.apertar('DIREITA');
+  assert.deepStrictEqual(app.menu()[1], 'ativo');
+  app.apertar('VOLTAR', 999, 'VOLTAR');
   assert.strictEqual(app.estado.saiu, true);
+});
+
+test('tela: saves com usuários, páginas e atualização', () => {
+  const app = abrir();
+  app.apertar('BAIXO', 'OK');
+  assert.deepStrictEqual(app.usuarios(), ['ana (12)foco', 'bia (0)']);
+  assert.strictEqual(app.porTag('tr').length, 10);
+  app.apertar('DIREITA', 'DIREITA');
+  assert.strictEqual(app.porTag('tr').length, 2);
+  assert.match(app.conteudo(), /página 2 de 2/);
+  app.apertar('ESQUERDA');
+  assert.strictEqual(app.porTag('tr').length, 10);
+  app.apertar('BAIXO', 'BAIXO');
+  assert.deepStrictEqual(app.usuarios(), ['ana (12)', 'bia (0)foco']);
+  assert.strictEqual(app.porTag('tr').length, 0);
+  app.apertar('CIMA');
+  assert.strictEqual(app.porTag('tr').length, 10);
+  app.apertar('ESQUERDA');
+  assert.deepStrictEqual(app.usuarios(), ['ana (12)ativo', 'bia (0)']);
+
+  app.apertar('DIREITA');
+  app.tv.arquivos.set('usb/index.json', Buffer.from('{"usuarios":{"caio":"h"},"saves":{}}'));
+  app.apertar('OK', 999);
+  assert.deepStrictEqual(app.usuarios(), ['caio (0)foco']);
+  app.tv.arquivos.set('usb/index.json', Buffer.from('{"usuarios":{},"saves":{}}'));
+  app.apertar('OK', 'BAIXO', 'DIREITA');
+  assert.match(app.conteudo(), /Nenhum usuário/);
 });
 
 test('tela: sem usuários e com erros', () => {
   const vazio = abrir(null);
-  vazio.doc.apertar(TECLAS.BAIXO);
-  assert.strictEqual(vazio.texto('resumo'), 'Nenhum usuário');
+  assert.match(vazio.conteudo(), /nenhuma/);
+  vazio.apertar('BAIXO', 'DIREITA');
+  assert.strictEqual(vazio.menu()[1], 'foco');
+  assert.match(vazio.conteudo(), /Nenhum usuário/);
 
   const semServico = abrir(INDICE, (c, id, ok, falha) => falha(new Error('x')));
   assert.strictEqual(semServico.texto('estado'), 'Erro ao iniciar: x');
@@ -110,20 +135,14 @@ test('tela: sem usuários e com erros', () => {
   assert.strictEqual(excecao.texto('estado'), 'Erro: y');
 
   vazio.tv.filesystem.listStorages = (ok) => ok([]);
-  vazio.doc.apertar(TECLAS.OK);
+  vazio.apertar('OK');
   assert.match(vazio.texto('erro'), /pendrive não encontrado/);
 });
 
 test('tela: a partir do Tizen 9 carrega o módulo wrt:service, com o modo antigo de reserva', () => {
   let classico = 0;
-  const abrirCom = (userAgent) => {
-    const tv = tvCom(INDICE);
-    tv.ApplicationControl = function () {};
-    tv.application = { launchAppControl: (c, id, ok) => { classico += 1; ok(); } };
-    const doc = fakeDom();
-    start(doc, { tizen: tv, navigator: { userAgent }, webapis: { network: { getIp: () => 'ip' } } });
-    return doc.body.children;
-  };
+  const abrirCom = (userAgent) => abrir(INDICE, (c, id, ok) => { classico += 1; ok(); }, { navigator: { userAgent } })
+    .doc.body.children;
 
   assert.strictEqual(abrirCom('(SMART-TV; LINUX; Tizen 8.0)').length, 0);
   assert.strictEqual(classico, 1);
@@ -136,14 +155,45 @@ test('tela: a partir do Tizen 9 carrega o módulo wrt:service, com o modo antigo
 });
 
 test('tela: sem endereço de rede, o serviço é iniciado mesmo assim', () => {
-  const tv = tvCom(INDICE);
-  tv.ApplicationControl = function () {};
-  tv.application = { launchAppControl: (c, id, ok) => ok() };
-  const doc = fakeDom();
-  let erro;
-  const mostrar = doc.getElementById('erro');
-  Object.defineProperty(mostrar, 'textContent', { set: (v) => { erro = erro || v; }, get: () => erro });
-  start(doc, { tizen: tv, webapis: { network: { getIp: () => { throw new Error('sem rede'); } } } });
-  assert.strictEqual(erro, 'Erro ao ler o endereço: sem rede');
-  assert.strictEqual(doc.getElementById('estado').textContent, 'Serviço iniciado');
+  const app = abrir(INDICE, undefined, { webapis: { network: { getIp: () => { throw new Error('sem rede'); } } } });
+  assert.strictEqual(app.texto('estado'), 'Serviço iniciado');
+  assert.match(app.conteudo(), /Endereço da API \| não disponível/);
+});
+
+test('tela: serviço antigo na memória é avisado, sem marcar como desligado', async () => {
+  const fetch = () => Promise.resolve({ json: () => Promise.resolve({ erro: 'token inválido' }) });
+  const app = abrir(INDICE, undefined, { fetch });
+  await assentar();
+  assert.match(app.texto('erro'), /O servidor recusou: token inválido/);
+  assert.strictEqual(app.botao().textContent, 'Desligar servidor');
+});
+
+test('tela: o botão desliga e liga o servidor', async () => {
+  const esperas = [];
+  const servidor = fakeServidor();
+  servidor.falhas = 1;
+  const app = abrir(INDICE, undefined, { fetch: servidor.fetch, setTimeout: (funcao) => esperas.push(funcao) });
+  const estado = () => [app.botao().textContent, app.botao().className, app.texto('estado')];
+
+  await assentar();
+  assert.strictEqual(esperas.length, 1);
+  esperas.pop()();
+  await assentar();
+  assert.deepStrictEqual(estado(), ['Desligar servidor', 'botao', 'Servidor ligado']);
+
+  app.apertar('OK', 'BAIXO', 'OK');
+  await assentar();
+  assert.deepStrictEqual(estado(), ['Ligar servidor', 'botao foco desligado', 'Servidor desligado']);
+  assert.match(app.conteudo(), /Desligado/);
+  app.apertar('OK');
+  await assentar();
+  assert.deepStrictEqual(estado(), ['Desligar servidor', 'botao foco', 'Servidor ligado']);
+  assert.deepStrictEqual(servidor.pedidos.slice(-2), ['POST /servidor/desligar', 'POST /servidor/ligar']);
+
+  servidor.falhas = 1;
+  app.apertar('OK');
+  await assentar();
+  assert.strictEqual(app.texto('erro'), 'Erro ao falar com o servidor: fora do ar');
+  app.apertar('ESQUERDA');
+  assert.strictEqual(app.botao().className, 'botao');
 });
