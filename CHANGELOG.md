@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-27
 - Consistent status codes: 401 says what is missing, unknown routes are 404, wrong methods are 405 with `Allow`, a missing file is 404 (also in its version history) and an overloaded server answers 503
 - At most 2,000 simultaneous connections: 5,000 at once crashed the service on the TV
 - Load test script (`scripts/load-test.js`)

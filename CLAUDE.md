@@ -17,6 +17,6 @@ README em inglês. `npm run coverage` exige 100% (Node 22.8+).
 ## Situação
 - O código do servidor fica em src/service; `npm run build` gera tv/service/service.js (arquivo único, exigência do Tizen 9).
 - Validado na TV real (Tizen 10): instalação, porta 8099, serviço em segundo plano e escrita no pendrive. O ID do serviço só aceita um ponto.
-- Publicado em github.com/josiasmartins/penserver-tv (público), com as releases v1.0.0 e v1.1.0 (API por arquivo, para o Aurora).
+- Publicado em github.com/josiasmartins/penserver-tv (público), com as releases v1.0.0, v1.1.0 (API por arquivo, para o Aurora) e v1.2.0 (primeira validada na TV real).
 - Trocar `CHAVE_ADMIN` em tv/service/service.js (na cópia de instalação) antes de instalar, sem enviar a chave real ao GitHub.
 - Em aberto: acesso só em casa ou também pela internet; integração com o Aurora (falta o lado do aurora-launcher: destino PenServer).

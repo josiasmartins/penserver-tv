@@ -11,7 +11,7 @@ A save-game server that runs on a Samsung Tizen TV and keeps everything on a USB
 
 ## Architecture
 
-PenServer TV 1.1.0 turns a Samsung Tizen TV into a small save server on your home network.
+PenServer TV 1.2.0 turns a Samsung Tizen TV into a small save server on your home network.
 
 ### Overview
 
@@ -226,7 +226,7 @@ The full contract in OpenAPI 3 (Swagger). GitHub does not render Swagger UI, so 
 openapi: 3.0.3
 info:
   title: PenServer TV
-  version: 1.1.0
+  version: 1.2.0
   description: Save server running on a Samsung TV. Plain HTTP, for home networks only.
 servers:
   - url: http://{host}:8099
